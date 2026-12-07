@@ -6,6 +6,7 @@ import '../models/entry.dart';
 class DatabaseHelper {
   DatabaseHelper._();
   static final DatabaseHelper instance = DatabaseHelper._();
+
   static Database? _db;
 
   Future<Database> get database async {
@@ -17,7 +18,7 @@ class DatabaseHelper {
     final path = join(await getDatabasesPath(), 'tracker.db');
     return openDatabase(
       path,
-      version: 1,
+      version: 2,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE entries(
@@ -25,9 +26,21 @@ class DatabaseHelper {
             title TEXT NOT NULL,
             amount REAL NOT NULL,
             category TEXT NOT NULL,
+            type TEXT NOT NULL DEFAULT 'Home',
+            owner TEXT NOT NULL DEFAULT '',
             date TEXT NOT NULL
           )
         ''');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await db.execute(
+            "ALTER TABLE entries ADD COLUMN type TEXT NOT NULL DEFAULT 'Home'",
+          );
+          await db.execute(
+            "ALTER TABLE entries ADD COLUMN owner TEXT NOT NULL DEFAULT ''",
+          );
+        }
       },
     );
   }
@@ -39,10 +52,15 @@ class DatabaseHelper {
     return db.insert('entries', map);
   }
 
-  // READ
-  Future<List<Entry>> getAll() async {
+  // READ (only this user's entries)
+  Future<List<Entry>> getAll(String owner) async {
     final db = await database;
-    final rows = await db.query('entries', orderBy: 'date DESC, id DESC');
+    final rows = await db.query(
+      'entries',
+      where: 'owner = ?',
+      whereArgs: [owner],
+      orderBy: 'date DESC, id DESC',
+    );
     return rows.map(Entry.fromMap).toList();
   }
 
