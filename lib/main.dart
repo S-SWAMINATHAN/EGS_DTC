@@ -1,225 +1,490 @@
+import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
+
+import 'package:intl/intl.dart';
+
+import 'coin_store.dart';
 import 'db_helper.dart';
+import 'db_init.dart';
+import 'reward_popup.dart';
+import 'sound_service.dart';
+import 'transaction_animations.dart';
 
-const Color navy = Color(0xFF171A35);
-const Color purple = Color(0xFF7057E8);
-const Color background = Color(0xFFF6F5FB);
-const Color green = Color(0xFF19A875);
-const Color red = Color(0xFFE45D70);
-
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await initDatabase();
   runApp(const ExpenseFlowApp());
 }
 
+const purple = Color(0xFF16A085);
+const deepPurple = Color(0xFF102C35);
+const pageBg = Color(0xFFF5F1E8);
+const green = Color(0xFF16A085);
+const red = Color(0xFFC2182B);
+const orange = Color(0xFFE9B96E);
+const goldText = Color(0xFF9A6A20);
+const chartColors = [
+  green,
+  Color(0xFFE9B96E),
+  red,
+  Color(0xFF3996D8),
+  Color(0xFF75B09C),
+  Color(0xFFB56B5B),
+];
+final cash = NumberFormat.currency(
+  locale: 'en_IN',
+  symbol: '₹',
+  decimalDigits: 0,
+);
+String monthKey(DateTime d) => DateFormat('yyyy-MM').format(d);
+
+InputDecoration _dropdownDecoration({
+  String? labelText,
+  String? hintText,
+  IconData? icon,
+}) => InputDecoration(
+  labelText: labelText,
+  hintText: hintText,
+  prefixIcon: icon == null ? null : Icon(icon, color: green, size: 19),
+  filled: true,
+  fillColor: Colors.white,
+  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+  border: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(14),
+    borderSide: BorderSide.none,
+  ),
+  enabledBorder: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(14),
+    borderSide: BorderSide.none,
+  ),
+  focusedBorder: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(14),
+    borderSide: BorderSide.none,
+  ),
+);
+
+InputDecoration _authInputDecoration(String label, IconData icon) =>
+    InputDecoration(
+      labelText: label,
+      prefixIcon: Icon(icon, color: green, size: 19),
+      filled: true,
+      fillColor: pageBg,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide.none,
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide.none,
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: BorderSide.none,
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: red),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(14),
+        borderSide: const BorderSide(color: red),
+      ),
+    );
+
 class ExpenseFlowApp extends StatelessWidget {
   const ExpenseFlowApp({super.key});
-
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'ExpenseFlow',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        scaffoldBackgroundColor: background,
-        colorScheme: ColorScheme.fromSeed(seedColor: purple),
-        textTheme: GoogleFonts.poppinsTextTheme(),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: background,
-          foregroundColor: navy,
-          elevation: 0,
-          centerTitle: false,
-        ),
-        inputDecorationTheme: InputDecorationTheme(
-          filled: true,
-          fillColor: Colors.white,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: 16,
-            vertical: 17,
-          ),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(15),
-            borderSide: BorderSide.none,
-          ),
-          enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(15),
-            borderSide: BorderSide(color: Colors.grey.shade200),
-          ),
-          focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(15),
-            borderSide: const BorderSide(color: purple, width: 1.5),
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'ExpenseFlow',
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(
+      useMaterial3: true,
+      scaffoldBackgroundColor: pageBg,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: green,
+        brightness: Brightness.light,
+        primary: green,
+        secondary: orange,
+        surface: pageBg,
+      ),
+      appBarTheme: const AppBarTheme(
+        backgroundColor: pageBg,
+        foregroundColor: deepPurple,
+        elevation: 0,
+      ),
+      navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: Colors.white,
+        indicatorColor: green.withValues(alpha: .14),
+        labelTextStyle: WidgetStateProperty.resolveWith(
+          (states) => TextStyle(
+            color: states.contains(WidgetState.selected) ? green : deepPurple,
+            fontSize: 11,
+            fontWeight: states.contains(WidgetState.selected)
+                ? FontWeight.w700
+                : FontWeight.w500,
           ),
         ),
       ),
-      home: const LoginScreen(),
-    );
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {TargetPlatform.android: ZoomPageTransitionsBuilder()},
+      ),
+    ),
+    home: const AuthGate(),
+  );
+}
+
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key});
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  bool loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _restore();
+  }
+
+  Future<void> _restore() async {
+    await DBHelper.database;
+    if (!mounted) return;
+    setState(() => loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (loading) {
+      return const Scaffold(
+        backgroundColor: deepPurple,
+        body: Center(child: CircularProgressIndicator(color: green)),
+      );
+    }
+    return DBHelper.currentUser == null
+        ? const AuthScreen()
+        : const HomeScreen();
   }
 }
 
-// ---------------- LOGIN ----------------
-
-class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
-
+class AuthScreen extends StatefulWidget {
+  const AuthScreen({super.key});
   @override
-  State<LoginScreen> createState() => _LoginScreenState();
+  State<AuthScreen> createState() => _AuthScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen> {
-  final _formKey = GlobalKey<FormState>();
-  final _email = TextEditingController();
-  final _password = TextEditingController();
-  bool _hidePassword = true;
+class _AuthScreenState extends State<AuthScreen> {
+  final formKey = GlobalKey<FormState>();
+  final name = TextEditingController();
+  final email = TextEditingController();
+  final password = TextEditingController();
+  final confirmPassword = TextEditingController();
+  bool isLogin = true;
+  bool busy = false;
+  bool obscure = true;
 
   @override
   void dispose() {
-    _email.dispose();
-    _password.dispose();
+    name.dispose();
+    email.dispose();
+    password.dispose();
+    confirmPassword.dispose();
     super.dispose();
   }
 
-  void _login() {
-    if (!_formKey.currentState!.validate()) return;
-
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (_) => const DashboardScreen()),
-    );
+  Future<void> submit() async {
+    if (busy || !formKey.currentState!.validate()) return;
+    setState(() => busy = true);
+    try {
+      if (isLogin) {
+        await DBHelper.login(email: email.text.trim(), password: password.text);
+      } else {
+        await DBHelper.signUp(
+          name: name.text.trim(),
+          email: email.text.trim(),
+          password: password.text,
+        );
+      }
+      if (!mounted) return;
+      Navigator.of(
+        context,
+      ).pushReplacement(MaterialPageRoute(builder: (_) => const HomeScreen()));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Exception: ', '')),
+          backgroundColor: red,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [navy, Color(0xFF34305E), purple],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-        ),
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(26),
-              child: Form(
-                key: _formKey,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Icon(
-                      Icons.account_balance_wallet_rounded,
+      backgroundColor: pageBg,
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 430),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Icon(
+                    Icons.account_balance_wallet_rounded,
+                    color: green,
+                    size: 42,
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'ExpenseFlow',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: deepPurple,
+                      fontSize: 28,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    isLogin
+                        ? 'Welcome back. Your finances, at a glance.'
+                        : 'Create an account to organize your finances.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Color(0xFF65777A)),
+                  ),
+                  const SizedBox(height: 24),
+                  Container(
+                    padding: const EdgeInsets.all(22),
+                    decoration: BoxDecoration(
                       color: Colors.white,
-                      size: 76,
+                      borderRadius: BorderRadius.circular(22),
+                      boxShadow: [
+                        BoxShadow(
+                          color: deepPurple.withValues(alpha: .08),
+                          blurRadius: 24,
+                          offset: const Offset(0, 10),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'ExpenseFlow',
-                      textAlign: TextAlign.center,
-                      style: GoogleFonts.poppins(
-                        color: Colors.white,
-                        fontSize: 31,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Your money. Your control.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.white70),
-                    ),
-                    const SizedBox(height: 42),
-                    const Text(
-                      'Welcome back!',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 25,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Sign in to manage your finances',
-                      style: TextStyle(color: Colors.white70),
-                    ),
-                    const SizedBox(height: 25),
-                    TextFormField(
-                      controller: _email,
-                      keyboardType: TextInputType.emailAddress,
-                      decoration: const InputDecoration(
-                        hintText: 'Email address',
-                        prefixIcon: Icon(Icons.email_outlined),
-                      ),
-                      validator: (value) {
-                        if (value == null || !value.contains('@')) {
-                          return 'Enter a valid email address';
-                        }
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 15),
-                    TextFormField(
-                      controller: _password,
-                      obscureText: _hidePassword,
-                      decoration: InputDecoration(
-                        hintText: 'Password',
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        suffixIcon: IconButton(
-                          onPressed: () {
-                            setState(() => _hidePassword = !_hidePassword);
-                          },
-                          icon: Icon(
-                            _hidePassword
-                                ? Icons.visibility_outlined
-                                : Icons.visibility_off_outlined,
-                          ),
+                    child: AutofillGroup(
+                      child: Form(
+                        key: formKey,
+                        autovalidateMode: AutovalidateMode.onUserInteraction,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              isLogin ? 'Sign in' : 'Create your account',
+                              style: const TextStyle(
+                                color: deepPurple,
+                                fontSize: 21,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              isLogin
+                                  ? 'Enter your details to continue.'
+                                  : 'Use a valid email and a secure password.',
+                              style: const TextStyle(
+                                color: Color(0xFF65777A),
+                                fontSize: 12,
+                              ),
+                            ),
+                            const SizedBox(height: 20),
+                            if (!isLogin) ...[
+                              TextFormField(
+                                controller: name,
+                                textCapitalization: TextCapitalization.words,
+                                textInputAction: TextInputAction.next,
+                                autofillHints: const [AutofillHints.name],
+                                decoration: _authInputDecoration(
+                                  'Full name',
+                                  Icons.person,
+                                ),
+                                validator: (value) {
+                                  final v = value?.trim() ?? '';
+                                  if (v.isEmpty) return 'Enter your name';
+                                  if (v.length < 2) {
+                                    return 'Enter at least 2 characters';
+                                  }
+                                  return null;
+                                },
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            TextFormField(
+                              controller: email,
+                              keyboardType: TextInputType.emailAddress,
+                              textInputAction: TextInputAction.next,
+                              autofillHints: const [AutofillHints.email],
+                              decoration: _authInputDecoration(
+                                'Email address',
+                                Icons.email,
+                              ),
+                              validator: (value) {
+                                final v = value?.trim() ?? '';
+                                if (v.isEmpty) return 'Enter your email';
+                                if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+                                    .hasMatch(v)) {
+                                  return 'Enter a valid email address';
+                                }
+                                return null;
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                            TextFormField(
+                              controller: password,
+                              obscureText: obscure,
+                              textInputAction: isLogin
+                                  ? TextInputAction.done
+                                  : TextInputAction.next,
+                              autofillHints: [
+                                isLogin
+                                    ? AutofillHints.password
+                                    : AutofillHints.newPassword,
+                              ],
+                              onFieldSubmitted: isLogin
+                                  ? (_) => submit()
+                                  : null,
+                              decoration:
+                                  _authInputDecoration(
+                                    'Password',
+                                    Icons.lock,
+                                  ).copyWith(
+                                    suffixIcon: IconButton(
+                                      tooltip: obscure
+                                          ? 'Show password'
+                                          : 'Hide password',
+                                      onPressed: () =>
+                                          setState(() => obscure = !obscure),
+                                      color: deepPurple,
+                                      icon: Icon(
+                                        obscure
+                                            ? Icons.visibility
+                                            : Icons.visibility_off,
+                                      ),
+                                    ),
+                                  ),
+                              validator: (value) {
+                                if (value == null || value.isEmpty) {
+                                  return 'Enter your password';
+                                }
+                                if (!isLogin && value.length < 6) {
+                                  return 'Use at least 6 characters';
+                                }
+                                return null;
+                              },
+                            ),
+                            if (!isLogin) ...[
+                              const SizedBox(height: 12),
+                              TextFormField(
+                                controller: confirmPassword,
+                                obscureText: obscure,
+                                textInputAction: TextInputAction.done,
+                                onFieldSubmitted: (_) => submit(),
+                                decoration:
+                                    _authInputDecoration(
+                                      'Confirm password',
+                                      Icons.lock,
+                                    ).copyWith(
+                                      suffixIcon: IconButton(
+                                        tooltip: obscure
+                                            ? 'Show password'
+                                            : 'Hide password',
+                                        onPressed: () =>
+                                            setState(() => obscure = !obscure),
+                                        color: deepPurple,
+                                        icon: Icon(
+                                          obscure
+                                              ? Icons.visibility
+                                              : Icons.visibility_off,
+                                        ),
+                                      ),
+                                    ),
+                                validator: (value) {
+                                  if (value == null || value.isEmpty) {
+                                    return 'Confirm your password';
+                                  }
+                                  if (value != password.text) {
+                                    return 'Passwords do not match';
+                                  }
+                                  return null;
+                                },
+                              ),
+                              const SizedBox(height: 8),
+                              const Text(
+                                'Password must be at least 6 characters.',
+                                style: TextStyle(
+                                  color: Color(0xFF65777A),
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 18),
+                            SizedBox(
+                              height: 50,
+                              child: FilledButton(
+                                onPressed: busy ? null : submit,
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: green,
+                                  foregroundColor: Colors.white,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                  ),
+                                ),
+                                child: busy
+                                    ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : Text(
+                                        isLogin ? 'Sign in' : 'Create account',
+                                      ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            TextButton(
+                              onPressed: busy
+                                  ? null
+                                  : () => setState(() {
+                                      isLogin = !isLogin;
+                                      password.clear();
+                                      confirmPassword.clear();
+                                      obscure = true;
+                                      formKey.currentState?.reset();
+                                    }),
+                              child: Text(
+                                isLogin
+                                    ? 'New here? Create an account'
+                                    : 'Already have an account? Sign in',
+                                style: const TextStyle(
+                                  color: deepPurple,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      validator: (value) {
-                        if (value == null || value.length < 4) {
-                          return 'Password must have at least 4 characters';
-                        }
-                        return null;
-                      },
                     ),
-                    const SizedBox(height: 24),
-                    FilledButton(
-                      onPressed: _login,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: purple,
-                        padding: const EdgeInsets.symmetric(vertical: 17),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(15),
-                        ),
-                      ),
-                      child: const Text(
-                        'LOGIN',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 1,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    TextButton(
-                      onPressed: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const RegisterScreen(),
-                          ),
-                        );
-                      },
-                      child: const Text(
-                        'New here? Create an account',
-                        style: TextStyle(color: Colors.white),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -229,420 +494,1212 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-// ---------------- REGISTER ----------------
-
-class RegisterScreen extends StatefulWidget {
-  const RegisterScreen({super.key});
-
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
   @override
-  State<RegisterScreen> createState() => _RegisterScreenState();
+  State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _RegisterScreenState extends State<RegisterScreen> {
-  final _formKey = GlobalKey<FormState>();
-  final _name = TextEditingController();
-  final _email = TextEditingController();
-  final _password = TextEditingController();
-
-  @override
-  void dispose() {
-    _name.dispose();
-    _email.dispose();
-    _password.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Create account')),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Icon(
-                Icons.person_add_alt_1_rounded,
-                size: 70,
-                color: purple,
-              ),
-              const SizedBox(height: 18),
-              const Text(
-                'Join ExpenseFlow',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 25,
-                  fontWeight: FontWeight.bold,
-                  color: navy,
-                ),
-              ),
-              const SizedBox(height: 28),
-              TextFormField(
-                controller: _name,
-                decoration: const InputDecoration(
-                  labelText: 'Full name',
-                  prefixIcon: Icon(Icons.person_outline),
-                ),
-                validator: (v) =>
-                    v == null || v.trim().isEmpty ? 'Enter your name' : null,
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _email,
-                decoration: const InputDecoration(
-                  labelText: 'Email address',
-                  prefixIcon: Icon(Icons.email_outlined),
-                ),
-                validator: (v) =>
-                    v == null || !v.contains('@') ? 'Enter a valid email' : null,
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _password,
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: 'Password',
-                  prefixIcon: Icon(Icons.lock_outline),
-                ),
-                validator: (v) =>
-                    v == null || v.length < 4 ? 'Use at least 4 characters' : null,
-              ),
-              const SizedBox(height: 25),
-              FilledButton(
-                onPressed: () {
-                  if (!_formKey.currentState!.validate()) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Demo registration complete. Please log in.',
-                      ),
-                    ),
-                  );
-                  Navigator.pop(context);
-                },
-                style: FilledButton.styleFrom(
-                  backgroundColor: purple,
-                  padding: const EdgeInsets.all(17),
-                ),
-                child: const Text('CREATE ACCOUNT'),
-              ),
-              const SizedBox(height: 12),
-              const Text(
-                'Demo screen: account details are not stored or authenticated.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey, fontSize: 12),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-// ---------------- DASHBOARD ----------------
-
-class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key});
-
-  @override
-  State<DashboardScreen> createState() => _DashboardScreenState();
-}
-
-class _DashboardScreenState extends State<DashboardScreen> {
-  List<Map<String, dynamic>> _transactions = [];
-  bool _loading = true;
-  int _tab = 0;
-
-  double get _income => _transactions
-      .where((t) => (t['type'] ?? 'Expense') == 'Income')
-      .fold(0.0, (sum, t) => sum + ((t['amount'] as num?)?.toDouble() ?? 0));
-
-  double get _expenses => _transactions
-      .where((t) => (t['type'] ?? 'Expense') == 'Expense')
-      .fold(0.0, (sum, t) => sum + ((t['amount'] as num?)?.toDouble() ?? 0));
-
-  double get _balance => _income - _expenses;
+class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
+  List<Map<String, dynamic>> entries = [], budgets = [], goals = [];
+  List<Map<String, dynamic>> reportBudgets = [];
+  bool loading = true, failed = false;
+  int tab = 0;
+  int? selectedCat;
+  String filter = 'All',
+      query = '',
+      categoryFilter = 'All',
+      sortMode = 'Newest';
+  DateTime reportMonth = DateTime.now();
+  late final AnimationController intro = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 800),
+  );
 
   @override
   void initState() {
     super.initState();
-    _loadData();
+    final userId = DBHelper.currentUserId;
+    if (userId != null) CoinStore.instance.setUser(userId);
+    SoundService.instance.load();
+    refreshAll();
   }
 
-  Future<void> _loadData() async {
+  @override
+  void dispose() {
+    intro.dispose();
+    super.dispose();
+  }
+
+  Future<void> _logout() async {
+    await DBHelper.logout();
+    await CoinStore.instance.setUser(null);
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const AuthGate()),
+      (_) => false,
+    );
+  }
+
+  Future<void> refreshAll() async {
+    if (failed && mounted) {
+      setState(() {
+        loading = true;
+        failed = false;
+      });
+    }
+    CoinStore.instance.load();
     try {
-      final data = await DBHelper.getTasks();
+      final r = await Future.wait([
+        DBHelper.getTasks(),
+        DBHelper.getBudgets(monthKey(DateTime.now())),
+        DBHelper.getGoals(),
+        DBHelper.getBudgets(monthKey(reportMonth)),
+      ]);
       if (!mounted) return;
       setState(() {
-        _transactions = data;
-        _loading = false;
+        entries = r[0];
+        budgets = r[1];
+        goals = r[2];
+        reportBudgets = r[3];
+        loading = false;
+        failed = false;
       });
+      intro.forward(from: 0);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not load transactions: $e')),
+      setState(() {
+        loading = false;
+        failed = entries.isEmpty;
+      });
+      toast('Could not load saved data: $e', error: true);
+    }
+  }
+
+  /// Runs a database write. The UI is only refreshed/confirmed on success.
+  Future<bool> _run(
+    Future<void> Function() job, {
+    String failure = 'Failed',
+  }) async {
+    try {
+      await job();
+      return true;
+    } catch (e) {
+      if (mounted) toast('$failure: $e', error: true);
+      return false;
+    }
+  }
+
+  bool _isThisMonth(Map<String, dynamic> e) =>
+      monthKey(DateTime.tryParse('${e['date']}') ?? DateTime.now()) ==
+      monthKey(DateTime.now());
+
+  double _sum(Iterable<Map<String, dynamic>> list) =>
+      list.fold(0.0, (s, e) => s + (e['amount'] as num).toDouble());
+
+  double get income => _sum(entries.where((e) => e['type'] == 'Income'));
+  double get expense => _sum(entries.where((e) => e['type'] != 'Income'));
+  double get balance => income - expense;
+  double get monthIncome =>
+      _sum(entries.where((e) => e['type'] == 'Income' && _isThisMonth(e)));
+  double get monthExpense =>
+      _sum(entries.where((e) => e['type'] != 'Income' && _isThisMonth(e)));
+  double get totalSaved =>
+      goals.fold(0.0, (s, g) => s + (g['saved'] as num).toDouble());
+  double get totalTarget =>
+      goals.fold(0.0, (s, g) => s + (g['target'] as num).toDouble());
+
+  double _spentFor(Object? category) => _sum(
+    entries.where(
+      (e) =>
+          e['type'] != 'Income' && e['category'] == category && _isThisMonth(e),
+    ),
+  );
+
+  List<Map<String, dynamic>> get visibleEntries =>
+      entries.where((e) {
+        final type = (e['type'] ?? 'Expense').toString();
+        final matches = filter == 'All' || filter == type;
+        final matchesCategory =
+            categoryFilter == 'All' || '${e['category']}' == categoryFilter;
+        final text =
+            '${e['title']} ${e['category']} ${e['payment_method'] ?? ''}'
+                .toLowerCase();
+        return matches && matchesCategory && text.contains(query.toLowerCase());
+      }).toList()..sort((a, b) {
+        switch (sortMode) {
+          case 'Highest':
+            return (b['amount'] as num).compareTo(a['amount'] as num);
+          case 'Lowest':
+            return (a['amount'] as num).compareTo(b['amount'] as num);
+          case 'Oldest':
+            return '${a['date']}'.compareTo('${b['date']}');
+          default:
+            return '${b['date']}'.compareTo('${a['date']}');
+        }
+      });
+
+  void toast(String text, {bool error = false}) {
+    HapticFeedback.lightImpact();
+    final m = ScaffoldMessenger.of(context);
+    m.hideCurrentSnackBar();
+    m.showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: error ? red : deepPurple,
+        duration: const Duration(seconds: 3),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+        content: Row(
+          children: [
+            Icon(
+              error ? Icons.error_outline : Icons.check_circle_outline,
+              color: Colors.white,
+            ),
+            const SizedBox(width: 10),
+            Expanded(child: Text(text)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> openEntry([Map<String, dynamic>? entry]) async {
+    SoundService.instance.play(SoundKind.click);
+    final saved = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      constraints: const BoxConstraints(maxWidth: 640),
+      backgroundColor: Colors.transparent,
+      builder: (_) => EntrySheet(entry: entry),
+    );
+    // The sheet only returns data after the database write succeeded.
+    if (saved == null || !mounted) return;
+    final isIncome = saved['type'] == 'Income';
+    final amount = (saved['amount'] as num).toDouble();
+    await refreshAll();
+    if (!mounted) return;
+    if (entry != null) {
+      // Editing never awards coins.
+      await showTransactionFeedback(
+        context,
+        kind: AnimKind.success,
+        amount: amount,
+      );
+      return;
+    }
+    int? earned;
+    int? newBalance;
+    try {
+      newBalance = await CoinStore.instance.award(
+        CoinStore.coinsPerTransaction,
+      );
+      earned = CoinStore.coinsPerTransaction;
+    } catch (_) {
+      if (mounted) {
+        toast('Transaction saved, but coins could not be added', error: true);
+      }
+    }
+    if (!mounted) return;
+    await showTransactionFeedback(
+      context,
+      kind: isIncome ? AnimKind.income : AnimKind.expense,
+      amount: amount,
+      coinsEarned: earned,
+      balance: newBalance,
+    );
+    if (mounted) _checkBudgetAlert(saved);
+  }
+
+  /// Plays an alert when a NEW expense pushes its category over the budget.
+  void _checkBudgetAlert(Map<String, dynamic> saved) {
+    if (saved['type'] == 'Income') return;
+    final cat = saved['category'];
+    final matches = budgets.where((b) => b['category'] == cat);
+    if (matches.isEmpty) return;
+    final limit = (matches.first['amount'] as num).toDouble();
+    final amt = (saved['amount'] as num).toDouble();
+    final d = DateTime.tryParse('${saved['date']}') ?? DateTime.now();
+    if (monthKey(d) != monthKey(DateTime.now())) return;
+    final spent = _spentFor(cat);
+    if (limit > 0 && spent > limit && spent - amt <= limit) {
+      SoundService.instance.play(SoundKind.alert);
+      toast(
+        'Budget exceeded for $cat by ${cash.format(spent - limit)}',
+        error: true,
       );
     }
   }
 
-  Future<void> _openForm({Map<String, dynamic>? transaction}) async {
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => TransactionFormScreen(transaction: transaction),
-      ),
-    );
-    _loadData();
-  }
-
-  Future<void> _deleteTransaction(Map<String, dynamic> transaction) async {
-    final confirm = await showDialog<bool>(
+  Future<void> deleteEntry(Map<String, dynamic> e) async {
+    final yes = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
+      builder: (c) => AlertDialog(
         title: const Text('Delete transaction?'),
-        content: Text('Remove "${transaction['title']}" permanently?'),
+        content: const Text('This record will be removed from your history.'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
+            onPressed: () => Navigator.pop(c, false),
             child: const Text('Cancel'),
           ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: red),
-            onPressed: () => Navigator.pop(dialogContext, true),
+            onPressed: () => Navigator.pop(c, true),
             child: const Text('Delete'),
           ),
         ],
       ),
     );
-
-    if (confirm == true) {
-      await DBHelper.deleteTask(transaction['id'] as int);
-      _loadData();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Transaction deleted')),
-      );
-    }
+    if (yes != true) return;
+    final ok = await _run(() async {
+      await DBHelper.deleteTask(e['id'] as int);
+    }, failure: 'Delete failed');
+    if (!ok) return;
+    await refreshAll();
+    SoundService.instance.play(SoundKind.delete);
+    if (mounted) toast('Transaction deleted');
   }
 
   @override
-  Widget build(BuildContext context) {
-    final titles = ['Overview', 'Transactions', 'Insights'];
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Row(
+        children: [
+          const Icon(
+            Icons.account_balance_wallet_rounded,
+            color: green,
+            size: 25,
+          ),
+          const SizedBox(width: 10),
+          const Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'ExpenseFlow',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: deepPurple,
+                  ),
+                ),
+                Text(
+                  'Your money, in control',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 10, color: deepPurple),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        ListenableBuilder(
+          listenable: CoinStore.instance,
+          builder: (_, _) => CoinChip(coins: CoinStore.instance.balance),
+        ),
+        ListenableBuilder(
+          listenable: SoundService.instance,
+          builder: (_, _) => IconButton(
+            tooltip: SoundService.instance.enabled ? 'Sound on' : 'Sound off',
+            onPressed: () {
+              final on = !SoundService.instance.enabled;
+              SoundService.instance.setEnabled(on);
+              toast(on ? 'Sound effects on' : 'Sound effects off');
+            },
+            icon: Icon(
+              SoundService.instance.enabled
+                  ? Icons.volume_up_rounded
+                  : Icons.volume_off_rounded,
+              color: SoundService.instance.enabled ? orange : deepPurple,
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: 'Refresh',
+          onPressed: () {
+            SoundService.instance.play(SoundKind.click);
+            refreshAll();
+          },
+          icon: const Icon(Icons.refresh_rounded, color: deepPurple),
+        ),
+        IconButton(
+          tooltip: 'Logout',
+          onPressed: _logout,
+          icon: const Icon(Icons.logout_rounded, color: deepPurple),
+        ),
+        const SizedBox(width: 2),
+      ],
+    ),
+    body: Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 720),
+        child: loading
+            ? const Center(child: CircularProgressIndicator(color: purple))
+            : failed
+            ? _errorView()
+            : RefreshIndicator(
+                onRefresh: refreshAll,
+                child: IndexedStack(
+                  index: tab,
+                  children: [
+                    _dashboard(),
+                    _budgetPage(),
+                    _goalsPage(),
+                    _reportsPage(),
+                  ],
+                ),
+              ),
+      ),
+    ),
+    floatingActionButton: tab == 0 && !loading && !failed
+        ? FloatingActionButton.extended(
+            onPressed: () => openEntry(),
+            backgroundColor: green,
+            foregroundColor: Colors.white,
+            icon: const Icon(Icons.add),
+            label: const Text('Add transaction'),
+          )
+        : null,
+    bottomNavigationBar: NavigationBar(
+      selectedIndex: tab,
+      onDestinationSelected: (v) {
+        SoundService.instance.play(SoundKind.click);
+        setState(() => tab = v);
+      },
+      destinations: const [
+        NavigationDestination(
+          icon: Icon(Icons.dashboard),
+          selectedIcon: Icon(Icons.dashboard),
+          label: 'Home',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.pie_chart_outline),
+          selectedIcon: Icon(Icons.pie_chart),
+          label: 'Budgets',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.savings),
+          selectedIcon: Icon(Icons.savings),
+          label: 'Savings',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.analytics),
+          selectedIcon: Icon(Icons.analytics),
+          label: 'Reports',
+        ),
+      ],
+    ),
+  );
 
-    return Scaffold(
-      appBar: AppBar(
-        title: Row(
+  Widget _errorView() => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const EmptyState(
+            icon: Icons.cloud_off_rounded,
+            title: 'Could not load your data',
+            subtitle: 'Your saved transactions are safe. Please try again.',
+          ),
+          FilledButton.icon(
+            onPressed: refreshAll,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Retry'),
+            style: FilledButton.styleFrom(backgroundColor: purple),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  /// Subtle one-time fade + slide-up used for dashboard cards.
+  Widget _reveal(int i, Widget child) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: 1),
+    duration: Duration(milliseconds: 380 + i * 90),
+    curve: Curves.easeOutCubic,
+    builder: (_, v, c) => Opacity(
+      opacity: v,
+      child: Transform.translate(offset: Offset(0, (1 - v) * 18), child: c),
+    ),
+    child: child,
+  );
+
+  Widget _dashboard() => ListView(
+    physics: const AlwaysScrollableScrollPhysics(),
+    padding: const EdgeInsets.fromLTRB(18, 8, 18, 100),
+    children: [
+      const Text(
+        'Your Dashboard',
+        style: TextStyle(
+          fontSize: 23,
+          fontWeight: FontWeight.bold,
+          color: deepPurple,
+        ),
+      ),
+      Text(
+        DateFormat('EEEE, dd MMM yyyy').format(DateTime.now()),
+        style: const TextStyle(color: Colors.grey, fontSize: 12),
+      ),
+      const SizedBox(height: 17),
+      _reveal(0, _balanceCard()),
+      const SizedBox(height: 13),
+      _reveal(
+        1,
+        Row(
           children: [
-            const Icon(Icons.account_balance_wallet_rounded, color: purple),
-            const SizedBox(width: 9),
+            Expanded(
+              child: _summary('Income', income, green, Icons.south_west),
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: _summary('Expenses', expense, red, Icons.north_east),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 13),
+      _reveal(2, _coinCard()),
+      const SizedBox(height: 13),
+      _reveal(3, _savingsCard()),
+      const SizedBox(height: 22),
+      _section('Spending by category', 'This month'),
+      const SizedBox(height: 11),
+      _chartCard(),
+      const SizedBox(height: 22),
+      _section('Budget progress', 'This month'),
+      const SizedBox(height: 11),
+      _budgetOverview(),
+      const SizedBox(height: 22),
+      _section('Transactions', 'Latest activity'),
+      const SizedBox(height: 11),
+      TextField(
+        onChanged: (v) => setState(() => query = v),
+        decoration: InputDecoration(
+          hintText: 'Search title, category or payment',
+          prefixIcon: const Icon(Icons.search, color: purple),
+          filled: true,
+          fillColor: Colors.white,
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide.none,
+          ),
+        ),
+      ),
+      const SizedBox(height: 9),
+      Row(
+        children: [
+          Expanded(child: _transactionTypeCard('All', deepPurple)),
+          const SizedBox(width: 8),
+          Expanded(child: _transactionTypeCard('Income', green)),
+          const SizedBox(width: 8),
+          Expanded(child: _transactionTypeCard('Expense', red)),
+        ],
+      ),
+      const SizedBox(height: 10),
+      Row(
+        children: [
+          Expanded(
+            child: DropdownButtonFormField<String>(
+              initialValue: categoryFilter,
+              isExpanded: true,
+              menuMaxHeight: 300,
+              borderRadius: BorderRadius.circular(14),
+              dropdownColor: Colors.white,
+              icon: const Icon(Icons.keyboard_arrow_down_rounded, color: green),
+              style: const TextStyle(
+                color: deepPurple,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+              decoration: _dropdownDecoration(labelText: 'Category'),
+              items:
+                  [
+                        'All',
+                        ...entries
+                            .map((e) => '${e['category']}')
+                            .toSet()
+                            .toList()
+                          ..sort(),
+                      ]
+                      .map(
+                        (v) => DropdownMenuItem(
+                          value: v,
+                          child: Text(v, overflow: TextOverflow.ellipsis),
+                        ),
+                      )
+                      .toList(),
+              onChanged: (v) => setState(() => categoryFilter = v ?? 'All'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: DropdownButtonFormField<String>(
+              initialValue: sortMode,
+              isExpanded: true,
+              menuMaxHeight: 300,
+              borderRadius: BorderRadius.circular(14),
+              dropdownColor: Colors.white,
+              icon: const Icon(Icons.keyboard_arrow_down_rounded, color: green),
+              style: const TextStyle(
+                color: deepPurple,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+              decoration: _dropdownDecoration(labelText: 'Sort'),
+              items: const ['Newest', 'Oldest', 'Highest', 'Lowest']
+                  .map(
+                    (v) => DropdownMenuItem(
+                      value: v,
+                      child: Text(v, overflow: TextOverflow.ellipsis),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (v) => setState(() => sortMode = v ?? 'Newest'),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      if (visibleEntries.isEmpty)
+        const EmptyState(
+          icon: Icons.receipt_long,
+          title: 'No transactions found',
+          subtitle: 'Add a transaction to see it here.',
+        )
+      else
+        ...visibleEntries.take(40).map(_entryTile),
+    ],
+  );
+
+  Widget _transactionTypeCard(String value, Color accent) {
+    final selected = filter == value;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$value transactions',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () {
+          SoundService.instance.play(SoundKind.click);
+          setState(() => filter = value);
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          width: double.infinity,
+          constraints: const BoxConstraints(minHeight: 46),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+          decoration: BoxDecoration(
+            color: selected ? accent : Colors.white,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: selected ? Colors.white : accent,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _balanceCard() => Container(
+    padding: const EdgeInsets.all(22),
+    decoration: BoxDecoration(
+      gradient: const LinearGradient(
+        colors: [Color(0xFF102C35), Color(0xFF16A085)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ),
+      borderRadius: BorderRadius.circular(24),
+      boxShadow: [
+        BoxShadow(
+          color: purple.withValues(alpha: .2),
+          blurRadius: 20,
+          offset: const Offset(0, 8),
+        ),
+      ],
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Row(
+          children: [
+            Icon(Icons.account_balance_wallet, color: Colors.white70, size: 18),
+            SizedBox(width: 8),
             Text(
-              'ExpenseFlow',
-              style: GoogleFonts.poppins(
-                fontWeight: FontWeight.bold,
-                color: navy,
+              'TOTAL BALANCE',
+              style: TextStyle(
+                color: Colors.white70,
+                letterSpacing: 1.2,
+                fontSize: 11,
               ),
             ),
           ],
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh',
-            onPressed: _loadData,
-            icon: const Icon(Icons.refresh_rounded),
+        const SizedBox(height: 10),
+        RollingMoney(
+          value: balance,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 31,
+            fontWeight: FontWeight.bold,
           ),
-          const SizedBox(width: 6),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: purple))
-          : AnimatedSwitcher(
-              duration: const Duration(milliseconds: 300),
-              child: _tab == 0
-                  ? _overview()
-                  : _tab == 1
-                      ? _history()
-                      : _insights(),
-            ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _openForm(),
-        backgroundColor: purple,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('Add Entry'),
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (index) => setState(() => _tab = index),
-        backgroundColor: Colors.white,
-        indicatorColor: purple.withValues(alpha: 0.13),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.grid_view_rounded),
-            label: 'Overview',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.receipt_long_rounded),
-            label: 'History',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.insights_rounded),
-            label: 'Insights',
-          ),
-        ],
-      ),
-    );
-  }
+        ),
+        const SizedBox(height: 17),
+        Container(height: 1, color: Colors.white24),
+        const SizedBox(height: 14),
+        _balanceLine('Income', income, Colors.greenAccent),
+        const SizedBox(height: 9),
+        _balanceLine('Expenses', expense, const Color(0xFFFFA5B0)),
+      ],
+    ),
+  );
 
-  Widget _overview() {
-    return RefreshIndicator(
-      onRefresh: _loadData,
-      child: ListView(
-        key: const ValueKey('overview'),
-        padding: const EdgeInsets.fromLTRB(18, 8, 18, 100),
-        children: [
-          const Text(
-            'Good to see you!',
-            style: TextStyle(color: Colors.grey, fontSize: 14),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'Your financial overview',
-            style: TextStyle(
-              fontSize: 23,
-              fontWeight: FontWeight.bold,
-              color: navy,
-            ),
-          ),
-          const SizedBox(height: 18),
-          _balanceCard(),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: _summaryCard(
-                  'Income',
-                  _income,
-                  Icons.south_west_rounded,
-                  green,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _summaryCard(
-                  'Expenses',
-                  _expenses,
-                  Icons.north_east_rounded,
-                  red,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 25),
-          _sectionTitle('Recent transactions', 'View all', () {
-            setState(() => _tab = 1);
-          }),
-          const SizedBox(height: 12),
-          if (_transactions.isEmpty)
-            _emptyState()
-          else
-            ..._transactions.take(5).map(_transactionTile),
-        ],
+  Widget _balanceLine(String label, double amount, Color c) => Row(
+    children: [
+      Icon(Icons.circle, color: c, size: 9),
+      const SizedBox(width: 8),
+      Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
+      const Spacer(),
+      RollingMoney(
+        value: amount,
+        alignment: Alignment.centerRight,
+        style: const TextStyle(
+          color: Colors.white,
+          fontWeight: FontWeight.w600,
+          fontSize: 13,
+        ),
       ),
-    );
-  }
+    ],
+  );
 
-  Widget _balanceCard() {
-    return Container(
-      padding: const EdgeInsets.all(23),
-      decoration: BoxDecoration(
-        color: navy,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: navy.withValues(alpha: 0.18),
-            blurRadius: 20,
-            offset: const Offset(0, 9),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
-            children: [
-              Icon(Icons.account_balance_wallet_outlined,
-                  color: Colors.white70),
-              SizedBox(width: 8),
-              Text('Total balance',
-                  style: TextStyle(color: Colors.white70)),
-            ],
-          ),
-          const SizedBox(height: 12),
-          TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: _balance),
-            duration: const Duration(milliseconds: 700),
-            builder: (context, value, child) => Text(
-              '₹${value.toStringAsFixed(2)}',
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 30,
+  Widget _summary(String label, double amount, Color color, IconData icon) =>
+      Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, size: 20, color: color),
+                const Spacer(),
+                Text(
+                  label,
+                  style: const TextStyle(color: Colors.grey, fontSize: 11),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            RollingMoney(
+              value: amount,
+              style: TextStyle(
+                color: color,
                 fontWeight: FontWeight.bold,
+                fontSize: 18,
               ),
             ),
+          ],
+        ),
+      );
+
+  Widget _coinCard() => ListenableBuilder(
+    listenable: CoinStore.instance,
+    builder: (_, _) => Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Color(0xFFFFF3CF), Color(0xFFFFE19A)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          const CoinIcon(size: 44),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Reward coins',
+                  style: TextStyle(fontSize: 11, color: Color(0xFF6B4300)),
+                ),
+                RollingCount(
+                  value: CoinStore.instance.balance,
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.w800,
+                    color: goldText,
+                  ),
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: 15),
-          const Divider(color: Colors.white24),
-          const Row(
-            children: [
-              Icon(Icons.auto_graph_rounded, color: Color(0xFFB9A9FF)),
-              SizedBox(width: 8),
-              Text(
-                'Income minus expenses',
-                style: TextStyle(color: Colors.white70, fontSize: 12),
-              ),
-            ],
+          Flexible(
+            child: Text(
+              'Earn ${CoinStore.coinsPerTransaction} coins for every new transaction',
+              textAlign: TextAlign.right,
+              style: const TextStyle(fontSize: 10, color: Color(0xFF6B4300)),
+            ),
           ),
         ],
       ),
-    );
-  }
+    ),
+  );
 
-  Widget _summaryCard(
-    String title,
-    double amount,
-    IconData icon,
-    Color color,
-  ) {
+  Widget _savingsCard() {
+    final net = monthIncome - monthExpense;
+    final rate = monthIncome > 0 ? net / monthIncome * 100 : null;
+    final goalP = totalTarget <= 0
+        ? 0.0
+        : (totalSaved / totalTarget).clamp(0.0, 1.0).toDouble();
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(19),
-        border: Border.all(color: Colors.grey.shade100),
+        borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          CircleAvatar(
-            radius: 19,
-            backgroundColor: color.withValues(alpha: 0.12),
-            child: Icon(icon, color: color, size: 19),
+          const Row(
+            children: [
+              Icon(Icons.savings, color: purple, size: 18),
+              SizedBox(width: 8),
+              Text(
+                'Savings insight',
+                style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  color: deepPurple,
+                  fontSize: 14,
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
-          Text(title, style: const TextStyle(color: Colors.grey)),
-          const SizedBox(height: 4),
-          FittedBox(
-            child: Text(
-              '₹${amount.toStringAsFixed(2)}',
-              style: const TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.bold,
-                color: navy,
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Saved this month',
+                      style: TextStyle(color: Colors.grey, fontSize: 10),
+                    ),
+                    RollingMoney(
+                      value: net,
+                      style: TextStyle(
+                        color: net >= 0 ? green : red,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 18,
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Savings rate',
+                      style: TextStyle(color: Colors.grey, fontSize: 10),
+                    ),
+                    Text(
+                      rate == null ? '--' : '${rate.round()}%',
+                      style: TextStyle(
+                        color: rate == null || rate >= 0 ? deepPurple : red,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 18,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (goals.isEmpty)
+            const Text(
+              'Create a savings goal in the Savings tab to track progress here.',
+              style: TextStyle(color: Colors.grey, fontSize: 11),
+            )
+          else ...[
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: goalP),
+              duration: const Duration(milliseconds: 800),
+              curve: Curves.easeOutCubic,
+              builder: (_, v, _) => ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: LinearProgressIndicator(
+                  value: v,
+                  minHeight: 9,
+                  color: green,
+                  backgroundColor: pageBg,
+                ),
+              ),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              '${cash.format(totalSaved)} of ${cash.format(totalTarget)} saved across ${goals.length} goal${goals.length == 1 ? '' : 's'}',
+              style: const TextStyle(color: Colors.grey, fontSize: 11),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _section(String title, String subtitle) => Row(
+    children: [
+      Expanded(
+        child: Text(
+          title,
+          style: const TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.bold,
+            color: deepPurple,
+          ),
+        ),
+      ),
+      Text(subtitle, style: const TextStyle(fontSize: 11, color: purple)),
+    ],
+  );
+
+  void _tapDonut(
+    Offset p,
+    double size,
+    List<MapEntry<String, double>> data,
+    double total,
+  ) {
+    final d = p - Offset(size / 2, size / 2);
+    if (d.distance < 55) {
+      setState(() => selectedCat = null);
+      return;
+    }
+    if (d.distance > size / 2) return;
+    var a = math.atan2(d.dy, d.dx) + math.pi / 2;
+    if (a < 0) a += 2 * math.pi;
+    var acc = 0.0;
+    for (var i = 0; i < data.length; i++) {
+      acc += data[i].value / total * 2 * math.pi;
+      if (a <= acc) {
+        setState(() => selectedCat = selectedCat == i ? null : i);
+        return;
+      }
+    }
+  }
+
+  Widget _chartCard() {
+    final Map<String, double> map = {};
+    for (final e in entries.where(
+      (x) => x['type'] != 'Income' && _isThisMonth(x),
+    )) {
+      final k = '${e['category']}';
+      map[k] = (map[k] ?? 0) + (e['amount'] as num).toDouble();
+    }
+    final data = map.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final total = data.fold(0.0, (s, e) => s + e.value);
+    final sel = (selectedCat != null && selectedCat! < data.length)
+        ? selectedCat
+        : null;
+    const donutSize = 170.0;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: data.isEmpty
+          ? const EmptyState(
+              icon: Icons.donut_large,
+              title: 'No expense data yet',
+              subtitle: 'Your chart appears after adding expenses.',
+            )
+          : Column(
+              children: [
+                SizedBox(
+                  width: donutSize,
+                  height: donutSize,
+                  child: TweenAnimationBuilder<double>(
+                    key: ValueKey('${total}_${data.length}'),
+                    tween: Tween(begin: 0, end: 1),
+                    duration: const Duration(milliseconds: 900),
+                    curve: Curves.easeOutCubic,
+                    builder: (_, t, _) => GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTapUp: (d) =>
+                          _tapDonut(d.localPosition, donutSize, data, total),
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          CustomPaint(
+                            size: const Size(donutSize, donutSize),
+                            painter: DonutPainter(
+                              values: data.map((e) => e.value).toList(),
+                              colors: chartColors,
+                              progress: t,
+                              selected: sel,
+                            ),
+                          ),
+                          SizedBox(
+                            width: 100,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    sel == null ? 'SPEND' : data[sel].key,
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      color: Colors.grey,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  Text(
+                                    cash.format(
+                                      (sel == null ? total : data[sel].value) *
+                                          t,
+                                    ),
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.bold,
+                                      color: deepPurple,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                for (var i = 0; i < data.length; i++)
+                  _categoryRow(i, data[i], total, i == sel),
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Total expenses  ${cash.format(total)}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: deepPurple,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _categoryRow(
+    int i,
+    MapEntry<String, double> e,
+    double total,
+    bool selected,
+  ) {
+    final c = chartColors[i % chartColors.length];
+    final share = total <= 0 ? 0.0 : e.value / total;
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: () => setState(() => selectedCat = selected ? null : i),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        margin: const EdgeInsets.only(bottom: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? c.withValues(alpha: .09) : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 9,
+                  height: 9,
+                  decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    e.key,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                ),
+                Text(
+                  cash.format(e.value),
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                SizedBox(
+                  width: 34,
+                  child: Text(
+                    '${(share * 100).toStringAsFixed(0)}%',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 5),
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0, end: share),
+              duration: const Duration(milliseconds: 700),
+              curve: Curves.easeOutCubic,
+              builder: (_, v, _) => ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: LinearProgressIndicator(
+                  value: v,
+                  minHeight: 4,
+                  color: c,
+                  backgroundColor: pageBg,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _budgetOverview() {
+    if (budgets.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.pie_chart_outline, color: purple),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                'No budgets yet. Set limits to track your spending.',
+                style: TextStyle(color: Colors.grey, fontSize: 11),
+              ),
+            ),
+            TextButton(
+              onPressed: () => setState(() => tab = 1),
+              child: const Text('Set budget'),
+            ),
+          ],
+        ),
+      );
+    }
+    double ratio(Map<String, dynamic> b) {
+      final limit = (b['amount'] as num).toDouble();
+      return limit <= 0 ? 0 : _spentFor(b['category']) / limit;
+    }
+
+    final top = [...budgets]..sort((a, b) => ratio(b).compareTo(ratio(a)));
+    return Container(
+      padding: const EdgeInsets.fromLTRB(15, 15, 15, 3),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        children: [
+          ...top.take(3).map(_budgetBar),
+          if (budgets.length > 3)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: () => setState(() => tab = 1),
+                child: Text('View all ${budgets.length} budgets'),
+              ),
+            )
+          else
+            const SizedBox(height: 4),
+        ],
+      ),
+    );
+  }
+
+  Widget _budgetBar(Map<String, dynamic> b) {
+    final spent = _spentFor(b['category']);
+    final limit = (b['amount'] as num).toDouble();
+    final ratio = limit <= 0 ? 0.0 : spent / limit;
+    final c = ratio >= 1 ? red : (ratio >= .8 ? orange : purple);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Icon(categoryIcon('${b['category']}'), size: 16, color: c),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text(
+                  '${b['category']}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
+              Text(
+                '${(ratio * 100).round()}%',
+                style: TextStyle(
+                  color: c,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: ratio.clamp(0.0, 1.0).toDouble()),
+            duration: const Duration(milliseconds: 700),
+            curve: Curves.easeOutCubic,
+            builder: (_, v, _) => ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: LinearProgressIndicator(
+                value: v,
+                minHeight: 8,
+                color: c,
+                backgroundColor: pageBg,
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              '${cash.format(spent)} of ${cash.format(limit)}',
+              style: const TextStyle(color: Colors.grey, fontSize: 10),
             ),
           ),
         ],
@@ -650,543 +1707,1412 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _sectionTitle(String title, String action, VoidCallback onTap) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: [
-        Text(
-          title,
-          style: const TextStyle(
-            fontSize: 17,
-            fontWeight: FontWeight.bold,
-            color: navy,
-          ),
-        ),
-        TextButton(onPressed: onTap, child: Text(action)),
-      ],
-    );
-  }
-
-  Widget _history() {
-    return ListView(
-      key: const ValueKey('history'),
-      padding: const EdgeInsets.fromLTRB(18, 12, 18, 100),
-      children: [
-        const Text(
-          'All transactions',
-          style: TextStyle(
-            fontSize: 23,
-            fontWeight: FontWeight.bold,
-            color: navy,
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          '${_transactions.length} entries saved',
-          style: const TextStyle(color: Colors.grey),
-        ),
-        const SizedBox(height: 15),
-        if (_transactions.isEmpty)
-          _emptyState()
-        else
-          ..._transactions.map(_transactionTile),
-      ],
-    );
-  }
-
-  Widget _transactionTile(Map<String, dynamic> transaction) {
-    final isIncome = (transaction['type'] ?? 'Expense') == 'Income';
-    final amount = (transaction['amount'] as num?)?.toDouble() ?? 0;
-    final date = DateTime.tryParse(transaction['date'].toString());
-    final category = transaction['category'].toString();
-
+  Widget _entryTile(Map<String, dynamic> e) {
+    final inc = e['type'] == 'Income';
+    final color = inc ? green : red;
     return Container(
-      margin: const EdgeInsets.only(bottom: 11),
+      margin: const EdgeInsets.only(bottom: 9),
+      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(17),
-        border: Border.all(color: Colors.grey.shade100),
+        borderRadius: BorderRadius.circular(16),
       ),
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 14,
-          vertical: 5,
-        ),
-        leading: CircleAvatar(
-          backgroundColor: (isIncome ? green : purple).withValues(alpha: 0.12),
-          child: Icon(_categoryIcon(category),
-              color: isIncome ? green : purple),
-        ),
-        title: Text(
-          transaction['title'].toString(),
-          style: const TextStyle(
-            fontWeight: FontWeight.w600,
-            color: navy,
+      child: Row(
+        children: [
+          Icon(categoryIcon('${e['category']}'), color: color, size: 21),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${e['title']}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12,
+                  ),
+                ),
+                Text(
+                  '${e['category']} • ${dateLabel(e['date'])} • ${e['payment_method'] ?? 'Cash'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.grey, fontSize: 9),
+                ),
+              ],
+            ),
           ),
-        ),
-        subtitle: Text(
-          '$category • ${date == null ? '' : '${date.day}/${date.month}/${date.year}'}',
-          style: const TextStyle(fontSize: 11, color: Colors.grey),
-        ),
-        trailing: SizedBox(
-          width: 112,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
+          Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                '${isIncome ? '+' : '-'}₹${amount.toStringAsFixed(2)}',
+                '${inc ? '+' : '-'}${cash.format((e['amount'] as num).toDouble())}',
                 style: TextStyle(
+                  color: color,
                   fontWeight: FontWeight.bold,
-                  color: isIncome ? green : red,
+                  fontSize: 11,
                 ),
               ),
               Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  InkWell(
-                    onTap: () => _openForm(transaction: transaction),
-                    child: const Padding(
-                      padding: EdgeInsets.all(5),
-                      child: Icon(Icons.edit_outlined, size: 18, color: purple),
-                    ),
+                  IconButton(
+                    tooltip: 'Edit',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => openEntry(e),
+                    icon: const Icon(Icons.edit, color: purple, size: 17),
                   ),
-                  InkWell(
-                    onTap: () => _deleteTransaction(transaction),
-                    child: const Padding(
-                      padding: EdgeInsets.all(5),
-                      child: Icon(Icons.delete_outline, size: 18, color: red),
-                    ),
+                  IconButton(
+                    tooltip: 'Delete',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => deleteEntry(e),
+                    icon: const Icon(Icons.delete, color: red, size: 17),
                   ),
                 ],
               ),
             ],
           ),
-        ),
+        ],
       ),
     );
   }
 
-  Widget _insights() {
-    final totals = <String, double>{};
-
-    for (final t in _transactions) {
-      if ((t['type'] ?? 'Expense') != 'Expense') continue;
-      final category = t['category'].toString();
-      final amount = (t['amount'] as num?)?.toDouble() ?? 0;
-      totals[category] = (totals[category] ?? 0) + amount;
-    }
-
-    final maxValue = totals.values.fold<double>(
-      0,
-      (max, value) => value > max ? value : max,
+  Widget _reportsPage() {
+    final key = monthKey(reportMonth);
+    final monthEntries = entries.where((e) {
+      final d = DateTime.tryParse('${e['date']}');
+      return d != null && monthKey(d) == key;
+    }).toList();
+    final monthIncome = _sum(monthEntries.where((e) => e['type'] == 'Income'));
+    final monthExpense = _sum(monthEntries.where((e) => e['type'] != 'Income'));
+    final net = monthIncome - monthExpense;
+    final previous = DateTime(reportMonth.year, reportMonth.month - 1);
+    final previousKey = monthKey(previous);
+    final previousEntries = entries.where((e) {
+      final d = DateTime.tryParse('${e['date']}');
+      return d != null && monthKey(d) == previousKey;
+    }).toList();
+    final previousIncome = _sum(
+      previousEntries.where((e) => e['type'] == 'Income'),
+    );
+    final previousExpense = _sum(
+      previousEntries.where((e) => e['type'] != 'Income'),
     );
 
+    final categoryTotals = <String, double>{};
+    for (final e in monthEntries.where((e) => e['type'] != 'Income')) {
+      final category = '${e['category']}';
+      categoryTotals[category] =
+          (categoryTotals[category] ?? 0) + (e['amount'] as num).toDouble();
+    }
+    final categories = categoryTotals.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
     return ListView(
-      key: const ValueKey('insights'),
-      padding: const EdgeInsets.fromLTRB(18, 12, 18, 100),
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 100),
       children: [
         const Text(
-          'Spending insights',
+          'Monthly reports',
           style: TextStyle(
             fontSize: 23,
             fontWeight: FontWeight.bold,
-            color: navy,
+            color: deepPurple,
           ),
         ),
-        const SizedBox(height: 6),
         const Text(
-          'Understand where your money goes',
-          style: TextStyle(color: Colors.grey),
-        ),
-        const SizedBox(height: 20),
-        _summaryCard('Total spent', _expenses, Icons.wallet, red),
-        const SizedBox(height: 22),
-        const Text(
-          'Expenses by category',
-          style: TextStyle(
-            fontWeight: FontWeight.bold,
-            fontSize: 17,
-            color: navy,
-          ),
+          'Review income, spending and savings by month.',
+          style: TextStyle(color: Colors.grey, fontSize: 12),
         ),
         const SizedBox(height: 14),
-        if (totals.isEmpty)
-          _emptyState()
+        TextButton.icon(
+          onPressed: () async {
+            final picked = await showDatePicker(
+              context: context,
+              initialDate: reportMonth,
+              firstDate: DateTime(2000),
+              lastDate: DateTime.now().add(const Duration(days: 366)),
+              initialEntryMode: DatePickerEntryMode.calendar,
+            );
+            if (picked == null) return;
+            setState(() => reportMonth = DateTime(picked.year, picked.month));
+            await refreshAll();
+          },
+          icon: const Icon(Icons.calendar_month, color: green),
+          label: Text(
+            DateFormat('MMMM yyyy').format(reportMonth),
+            style: const TextStyle(
+              color: deepPurple,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          style: TextButton.styleFrom(
+            minimumSize: const Size.fromHeight(48),
+            backgroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _summary('Income', monthIncome, green, Icons.south_west),
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: _summary('Expenses', monthExpense, red, Icons.north_east),
+            ),
+          ],
+        ),
+        const SizedBox(height: 11),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Monthly balance',
+                style: TextStyle(fontSize: 11, color: Colors.grey),
+              ),
+              const SizedBox(height: 5),
+              Text(
+                cash.format(net),
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold,
+                  color: net >= 0 ? green : red,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Previous month: ${cash.format(previousIncome - previousExpense)} '
+                '(income ${cash.format(previousIncome)}, '
+                'expenses ${cash.format(previousExpense)})',
+                style: const TextStyle(fontSize: 11, color: Colors.grey),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        _section('Category breakdown', 'Highest to lowest'),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(18),
+          ),
+          child: categories.isEmpty
+              ? const EmptyState(
+                  icon: Icons.category,
+                  title: 'No expense categories',
+                  subtitle: 'Expenses for this month will appear here.',
+                )
+              : Column(
+                  children: [
+                    for (var i = 0; i < categories.length; i++)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 9),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 9,
+                              height: 9,
+                              decoration: BoxDecoration(
+                                color: chartColors[i % chartColors.length],
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                categories[i].key,
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                            Text(
+                              cash.format(categories[i].value),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    const Divider(),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Highest spending: ${categories.first.key}',
+                        style: const TextStyle(
+                          color: deepPurple,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        const SizedBox(height: 16),
+        _section('Budget usage', 'Selected month'),
+        const SizedBox(height: 8),
+        if (reportBudgets.isEmpty)
+          const EmptyState(
+            icon: Icons.pie_chart_outline,
+            title: 'No budgets for this month',
+            subtitle:
+                'Set a category budget to compare it with actual spending.',
+          )
         else
-          ...totals.entries.map((entry) {
-            final ratio = maxValue == 0 ? 0.0 : entry.value / maxValue;
+          ...reportBudgets.map((b) {
+            final limit = (b['amount'] as num).toDouble();
+            final spent = monthEntries
+                .where(
+                  (e) =>
+                      e['type'] != 'Income' &&
+                      '${e['category']}' == '${b['category']}',
+                )
+                .fold<double>(
+                  0,
+                  (sum, e) => sum + (e['amount'] as num).toDouble(),
+                );
+            final ratio = limit <= 0 ? 0.0 : spent / limit;
+            final over = spent > limit;
             return Container(
-              padding: const EdgeInsets.all(16),
-              margin: const EdgeInsets.only(bottom: 12),
+              margin: const EdgeInsets.only(bottom: 9),
+              padding: const EdgeInsets.all(13),
               decoration: BoxDecoration(
                 color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(15),
               ),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      Icon(_categoryIcon(entry.key), color: purple),
-                      const SizedBox(width: 9),
-                      Expanded(child: Text(entry.key)),
+                      Expanded(child: Text('${b['category']}')),
                       Text(
-                        '₹${entry.value.toStringAsFixed(2)}',
-                        style: const TextStyle(fontWeight: FontWeight.bold),
+                        '${cash.format(spent)} / ${cash.format(limit)}',
+                        style: TextStyle(
+                          color: over ? red : deepPurple,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 7),
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(20),
                     child: LinearProgressIndicator(
-                      value: ratio,
-                      minHeight: 9,
-                      backgroundColor: purple.withValues(alpha: 0.10),
-                      color: purple,
+                      value: ratio.clamp(0.0, 1.0).toDouble(),
+                      minHeight: 8,
+                      color: over ? red : (ratio >= .8 ? orange : green),
+                      backgroundColor: pageBg,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      over
+                          ? 'Over budget by ${cash.format(spent - limit)}'
+                          : '${cash.format(limit - spent)} remaining',
+                      style: TextStyle(color: over ? red : green, fontSize: 10),
                     ),
                   ),
                 ],
               ),
             );
           }),
+        const SizedBox(height: 16),
+        _section('Transactions', 'Selected month'),
+        const SizedBox(height: 8),
+        if (monthEntries.isEmpty)
+          const EmptyState(
+            icon: Icons.receipt_long,
+            title: 'No transactions for this month',
+            subtitle: 'Try another month or add a new transaction.',
+          )
+        else
+          ...monthEntries.take(40).map(_entryTile),
       ],
     );
   }
 
-  Widget _emptyState() {
+  Widget _budgetPage() => ListView(
+    physics: const AlwaysScrollableScrollPhysics(),
+    padding: const EdgeInsets.all(18),
+    children: [
+      const Text(
+        'Monthly budgets',
+        style: TextStyle(
+          fontSize: 23,
+          fontWeight: FontWeight.bold,
+          color: deepPurple,
+        ),
+      ),
+      const Text(
+        'Set category limits and monitor your spending.',
+        style: TextStyle(color: Colors.grey, fontSize: 12),
+      ),
+      const SizedBox(height: 15),
+      FilledButton.icon(
+        onPressed: _addBudget,
+        icon: const Icon(Icons.add),
+        label: const Text('Set category budget'),
+        style: FilledButton.styleFrom(
+          backgroundColor: purple,
+          padding: const EdgeInsets.all(14),
+        ),
+      ),
+      const SizedBox(height: 14),
+      if (budgets.isEmpty)
+        const EmptyState(
+          icon: Icons.pie_chart_outline,
+          title: 'No budgets set',
+          subtitle: 'Create a monthly budget to track spending.',
+        )
+      else
+        ...budgets.map(_budgetTile),
+    ],
+  );
+
+  Widget _budgetTile(Map<String, dynamic> b) {
+    final spent = _spentFor(b['category']);
+    final limit = (b['amount'] as num).toDouble();
+    final p = limit <= 0 ? 0.0 : (spent / limit).clamp(0.0, 1.0).toDouble();
+    final over = spent > limit;
     return Container(
-      padding: const EdgeInsets.all(28),
+      margin: const EdgeInsets.only(bottom: 11),
+      padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(17),
       ),
-      child: const Column(
+      child: Column(
         children: [
-          Icon(Icons.receipt_long_outlined, size: 48, color: purple),
-          SizedBox(height: 10),
-          Text(
-            'No transactions yet',
-            style: TextStyle(fontWeight: FontWeight.bold, color: navy),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${b['category']}',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+              Text(
+                '${cash.format(spent)} / ${cash.format(limit)}',
+                style: TextStyle(
+                  fontSize: 10,
+                  color: over ? red : deepPurple,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              IconButton(
+                tooltip: 'Delete budget',
+                onPressed: () async {
+                  final ok = await _run(() async {
+                    await DBHelper.deleteBudget(b['id'] as int);
+                  }, failure: 'Could not delete budget');
+                  if (!ok) return;
+                  await refreshAll();
+                  SoundService.instance.play(SoundKind.delete);
+                  if (mounted) toast('Budget deleted');
+                },
+                icon: const Icon(Icons.delete, color: red, size: 19),
+              ),
+            ],
           ),
-          SizedBox(height: 5),
-          Text(
-            'Tap Add Entry to record your first transaction.',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.grey, fontSize: 12),
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: p),
+            duration: const Duration(milliseconds: 700),
+            curve: Curves.easeOutCubic,
+            builder: (_, v, _) => ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: LinearProgressIndicator(
+                value: v,
+                minHeight: 10,
+                color: over ? red : purple,
+                backgroundColor: pageBg,
+              ),
+            ),
+          ),
+          const SizedBox(height: 7),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              over
+                  ? 'Over budget by ${cash.format(spent - limit)}'
+                  : '${cash.format(limit - spent)} remaining',
+              style: TextStyle(color: over ? red : green, fontSize: 11),
+            ),
           ),
         ],
       ),
     );
   }
+
+  Future<void> _addBudget() async {
+    final data = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => const BudgetDialog(),
+    );
+    if (data == null) return;
+    final ok = await _run(() async {
+      await DBHelper.saveBudget(
+        category: data['category'],
+        amount: data['amount'],
+        month: monthKey(DateTime.now()),
+      );
+    }, failure: 'Could not save budget');
+    if (!ok) return;
+    await refreshAll();
+    if (mounted) toast('Budget saved');
+  }
+
+  Widget _goalsPage() => ListView(
+    physics: const AlwaysScrollableScrollPhysics(),
+    padding: const EdgeInsets.all(18),
+    children: [
+      const Text(
+        'Savings goals',
+        style: TextStyle(
+          fontSize: 23,
+          fontWeight: FontWeight.bold,
+          color: deepPurple,
+        ),
+      ),
+      const Text(
+        'Create targets and track your savings progress.',
+        style: TextStyle(color: Colors.grey, fontSize: 12),
+      ),
+      const SizedBox(height: 15),
+      FilledButton.icon(
+        onPressed: _addGoal,
+        icon: const Icon(Icons.add),
+        label: const Text('Create savings goal'),
+        style: FilledButton.styleFrom(
+          backgroundColor: purple,
+          padding: const EdgeInsets.all(14),
+        ),
+      ),
+      const SizedBox(height: 14),
+      if (goals.isEmpty)
+        const EmptyState(
+          icon: Icons.savings,
+          title: 'No savings goals',
+          subtitle: 'Create a target for something you want to save for.',
+        )
+      else
+        ...goals.map(_goalTile),
+    ],
+  );
+
+  Widget _goalTile(Map<String, dynamic> g) {
+    final target = (g['target'] as num).toDouble();
+    final saved = (g['saved'] as num).toDouble();
+    final p = target <= 0 ? 0.0 : (saved / target).clamp(0.0, 1.0).toDouble();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.flag, color: purple, size: 22),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  '${g['title']}',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Add savings',
+                onPressed: () => _addSavings(g),
+                icon: const Icon(Icons.add, color: purple),
+              ),
+              IconButton(
+                tooltip: 'Delete goal',
+                onPressed: () async {
+                  final ok = await _run(() async {
+                    await DBHelper.deleteGoal(g['id'] as int);
+                  }, failure: 'Could not delete goal');
+                  if (!ok) return;
+                  await refreshAll();
+                  SoundService.instance.play(SoundKind.delete);
+                  if (mounted) toast('Goal deleted');
+                },
+                icon: const Icon(Icons.delete, color: red),
+              ),
+            ],
+          ),
+          const SizedBox(height: 11),
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: p),
+            duration: const Duration(milliseconds: 800),
+            builder: (_, v, _) => ClipRRect(
+              borderRadius: BorderRadius.circular(20),
+              child: LinearProgressIndicator(
+                value: v,
+                minHeight: 11,
+                color: green,
+                backgroundColor: pageBg,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Text(
+                cash.format(saved),
+                style: const TextStyle(
+                  color: green,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                'Target ${cash.format(target)}',
+                style: const TextStyle(fontSize: 11, color: Colors.grey),
+              ),
+            ],
+          ),
+          if (g['deadline'] != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Target date: ${dateLabel(g['deadline'])}',
+                style: const TextStyle(fontSize: 10, color: Colors.grey),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _addGoal() async {
+    final data = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => const GoalDialog(),
+    );
+    if (data == null) return;
+    final ok = await _run(() async {
+      await DBHelper.insertGoal({...data, 'saved': 0.0});
+    }, failure: 'Could not create goal');
+    if (!ok) return;
+    await refreshAll();
+    if (mounted) toast('Savings goal created');
+  }
+
+  Future<void> _addSavings(Map<String, dynamic> goal) async {
+    final amount = await showDialog<double>(
+      context: context,
+      builder: (_) => SavingsAmountDialog(goalTitle: '${goal['title']}'),
+    );
+    if (amount == null) return;
+    final ok = await _run(() async {
+      await DBHelper.updateGoal(goal['id'] as int, {
+        ...goal,
+        'saved': (goal['saved'] as num).toDouble() + amount,
+      });
+    }, failure: 'Could not update savings');
+    if (!ok) return;
+    await refreshAll();
+    if (mounted) toast('Savings updated');
+  }
 }
 
-// ---------------- ADD / EDIT FORM ----------------
+/// Dialog that owns (and disposes) its own text controller, so closing it
+/// can never touch a disposed controller.
+class SavingsAmountDialog extends StatefulWidget {
+  final String goalTitle;
+  const SavingsAmountDialog({super.key, required this.goalTitle});
+  @override
+  State<SavingsAmountDialog> createState() => _SavingsAmountDialogState();
+}
 
-class TransactionFormScreen extends StatefulWidget {
-  final Map<String, dynamic>? transaction;
+class _SavingsAmountDialogState extends State<SavingsAmountDialog> {
+  final controller = TextEditingController();
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
 
-  const TransactionFormScreen({super.key, this.transaction});
+  void _submit() {
+    final v = double.tryParse(controller.text.trim());
+    if (v != null && v > 0) Navigator.pop(context, v);
+  }
 
   @override
-  State<TransactionFormScreen> createState() =>
-      _TransactionFormScreenState();
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text('Add to ${widget.goalTitle}'),
+    content: TextField(
+      controller: controller,
+      autofocus: true,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      onSubmitted: (_) => _submit(),
+      decoration: const InputDecoration(
+        labelText: 'Amount to save',
+        prefixText: '₹ ',
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(onPressed: _submit, child: const Text('Add savings')),
+    ],
+  );
 }
 
-class _TransactionFormScreenState extends State<TransactionFormScreen> {
-  final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _titleController;
-  late final TextEditingController _amountController;
+/// Small gold pill showing the live coin balance (app bar).
+class CoinChip extends StatelessWidget {
+  final int coins;
+  const CoinChip({super.key, required this.coins});
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.fromLTRB(5, 4, 10, 4),
+    decoration: BoxDecoration(
+      color: const Color(0xFFFFF3CF),
+      borderRadius: BorderRadius.circular(20),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const CoinIcon(size: 20),
+        const SizedBox(width: 5),
+        RollingCount(
+          value: coins,
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 12,
+            color: goldText,
+          ),
+        ),
+      ],
+    ),
+  );
+}
 
-  String _type = 'Expense';
-  String _category = 'Food';
-  late DateTime _date;
-  bool _saving = false;
+/// Money counter that animates smoothly from its previous value to the new one.
+class RollingMoney extends StatelessWidget {
+  final double value;
+  final TextStyle style;
+  final Alignment alignment;
+  const RollingMoney({
+    super.key,
+    required this.value,
+    required this.style,
+    this.alignment = Alignment.centerLeft,
+  });
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: value),
+    duration: const Duration(milliseconds: 950),
+    curve: Curves.easeOutCubic,
+    builder: (_, v, _) => FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: alignment,
+      child: Text(cash.format(v), style: style),
+    ),
+  );
+}
 
-  final List<String> _categories = [
+/// Integer counter (coins) that animates between values.
+class RollingCount extends StatelessWidget {
+  final int value;
+  final TextStyle style;
+  const RollingCount({super.key, required this.value, required this.style});
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<int>(
+    tween: IntTween(begin: 0, end: value),
+    duration: const Duration(milliseconds: 900),
+    curve: Curves.easeOutCubic,
+    builder: (_, v, _) => Text('$v', style: style),
+  );
+}
+
+class DonutPainter extends CustomPainter {
+  final List<double> values;
+  final List<Color> colors;
+  final double progress;
+  final int? selected;
+  DonutPainter({
+    required this.values,
+    required this.colors,
+    this.progress = 1,
+    this.selected,
+  });
+  @override
+  void paint(Canvas canvas, Size size) {
+    final total = values.fold(0.0, (a, b) => a + b);
+    if (total <= 0) return;
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round;
+    var start = -math.pi / 2;
+    final rect = Rect.fromCircle(
+      center: size.center(Offset.zero),
+      radius: size.shortestSide / 2 - 16,
+    );
+    for (var i = 0; i < values.length; i++) {
+      final sweep = values[i] / total * 2 * math.pi * progress;
+      final isSel = i == selected;
+      paint
+        ..strokeWidth = isSel ? 24 : 18
+        ..color = (selected != null && !isSel)
+            ? colors[i % colors.length].withValues(alpha: .35)
+            : colors[i % colors.length];
+      canvas.drawArc(rect, start, math.max(0.0, sweep - .03), false, paint);
+      start += sweep;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant DonutPainter old) =>
+      old.progress != progress ||
+      old.selected != selected ||
+      !listEquals(old.values, values);
+}
+
+class EntrySheet extends StatefulWidget {
+  final Map<String, dynamic>? entry;
+  const EntrySheet({super.key, this.entry});
+  @override
+  State<EntrySheet> createState() => _EntrySheetState();
+}
+
+class _EntrySheetState extends State<EntrySheet> {
+  final formKey = GlobalKey<FormState>();
+  late final TextEditingController title, amount;
+  String type = 'Expense', category = 'Food', payment = 'Cash';
+  DateTime date = DateTime.now();
+  bool saving = false;
+  final expenseCats = [
     'Food',
-    'Travel',
     'Shopping',
+    'Travel',
+    'Health',
     'Education',
     'Bills',
-    'Health',
-    'Salary',
+    'Entertainment',
+    'Rent',
     'Other',
   ];
+  final incomeCats = [
+    'Salary',
+    'Freelance',
+    'Business',
+    'Investment',
+    'Gift',
+    'Other',
+  ];
+  static const paymentIcons = <String, IconData>{
+    'Cash': Icons.payments,
+    'UPI': Icons.qr_code_2_rounded,
+    'Online': Icons.language_rounded,
+    'Card': Icons.credit_card_rounded,
+    'COD': Icons.local_shipping,
+  };
+  List<String> get paymentTypes => paymentIcons.keys.toList();
 
-  bool get _isEditing => widget.transaction != null;
+  /// Maps older saved labels (e.g. "UPI (manual record)") to the new list so
+  /// editing old transactions never breaks the dropdown.
+  static String normalizePayment(String? raw) {
+    final v = (raw ?? '').toLowerCase();
+    if (v.contains('delivery') || v == 'cod') return 'COD';
+    if (v.contains('upi')) return 'UPI';
+    if (v.contains('card')) return 'Card';
+    if (v.contains('online')) return 'Online';
+    return 'Cash';
+  }
 
   @override
   void initState() {
     super.initState();
-    final item = widget.transaction;
-
-    _titleController = TextEditingController(
-      text: item?['title']?.toString() ?? '',
-    );
-    _amountController = TextEditingController(
-      text: item?['amount']?.toString() ?? '',
-    );
-    _type = item?['type']?.toString() ?? 'Expense';
-    _category = item?['category']?.toString() ?? 'Food';
-    _date = DateTime.tryParse(item?['date']?.toString() ?? '') ??
-        DateTime.now();
-
-    if (!_categories.contains(_category)) {
-      _categories.add(_category);
-    }
+    final e = widget.entry;
+    title = TextEditingController(text: e?['title']?.toString() ?? '');
+    amount = TextEditingController(text: e?['amount']?.toString() ?? '');
+    type = e?['type']?.toString() ?? 'Expense';
+    category = e?['category']?.toString() ?? 'Food';
+    payment = normalizePayment(e?['payment_method']?.toString());
+    if (e != null) date = DateTime.tryParse('${e['date']}') ?? DateTime.now();
   }
 
   @override
   void dispose() {
-    _titleController.dispose();
-    _amountController.dispose();
+    title.dispose();
+    amount.dispose();
     super.dispose();
-  }
-
-  Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _date,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
-    );
-
-    if (picked != null) {
-      setState(() => _date = picked);
-    }
-  }
-
-  Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
-
-    setState(() => _saving = true);
-
-    final data = <String, dynamic>{
-      'title': _titleController.text.trim(),
-      'amount': double.parse(_amountController.text.trim()),
-      'category': _category,
-      'date': _date.toIso8601String(),
-      'type': _type,
-    };
-
-    try {
-      if (_isEditing) {
-        await DBHelper.updateTask(widget.transaction!['id'] as int, data);
-      } else {
-        await DBHelper.insertTask(data);
-      }
-
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_isEditing ? 'Transaction updated' : 'Transaction saved'),
-        ),
-      );
-      Navigator.pop(context);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _saving = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not save transaction: $e')),
-      );
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(_isEditing ? 'Edit transaction' : 'Add transaction'),
+    final cats = type == 'Income' ? incomeCats : expenseCats;
+    if (!cats.contains(category)) category = cats.first;
+    return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * .92,
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: navy,
-                  borderRadius: BorderRadius.circular(20),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(27)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            20,
+            12,
+            20,
+            MediaQuery.of(context).viewInsets.bottom + 20,
+          ),
+          child: Form(
+            key: formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 42,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: Colors.black12,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
                 ),
-                child: Column(
+                const SizedBox(height: 18),
+                Text(
+                  widget.entry == null
+                      ? 'Add transaction'
+                      : 'Update transaction',
+                  style: const TextStyle(
+                    fontSize: 21,
+                    fontWeight: FontWeight.bold,
+                    color: deepPurple,
+                  ),
+                ),
+                const SizedBox(height: 17),
+                Row(
                   children: [
-                    const Icon(
-                      Icons.account_balance_wallet_rounded,
-                      color: Colors.white70,
-                      size: 35,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      _isEditing ? 'Update your entry' : 'Record your money',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
+                    Expanded(child: _typeButton('Expense', red)),
+                    const SizedBox(width: 10),
+                    Expanded(child: _typeButton('Income', green)),
                   ],
                 ),
-              ),
-              const SizedBox(height: 22),
-              const Text(
-                'Transaction type',
-                style: TextStyle(fontWeight: FontWeight.bold, color: navy),
-              ),
-              const SizedBox(height: 10),
-              SegmentedButton<String>(
-                segments: const [
-                  ButtonSegment(
-                    value: 'Expense',
-                    label: Text('Expense'),
-                    icon: Icon(Icons.arrow_upward_rounded),
+                const SizedBox(height: 15),
+                _label('Transaction title'),
+                TextFormField(
+                  controller: title,
+                  textCapitalization: TextCapitalization.sentences,
+                  maxLength: 55,
+                  decoration: _decoration(
+                    'e.g. Grocery shopping',
+                    Icons.edit_note,
+                  ).copyWith(counterText: ''),
+                  validator: (v) =>
+                      v == null || v.trim().isEmpty ? 'Enter a title' : null,
+                ),
+                const SizedBox(height: 12),
+                _label('Amount'),
+                TextFormField(
+                  controller: amount,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
                   ),
-                  ButtonSegment(
-                    value: 'Income',
-                    label: Text('Income'),
-                    icon: Icon(Icons.arrow_downward_rounded),
-                  ),
-                ],
-                selected: {_type},
-                onSelectionChanged: (value) {
-                  setState(() {
-                    _type = value.first;
-                    if (_type == 'Income' && !_categories.contains(_category)) {
-                      _category = 'Salary';
+                  decoration: _decoration('Enter amount', Icons.currency_rupee),
+                  validator: (v) {
+                    final n = double.tryParse((v ?? '').trim());
+                    if (n == null || !n.isFinite || n <= 0) {
+                      return 'Enter a valid amount';
                     }
-                  });
-                },
-              ),
-              const SizedBox(height: 20),
-              TextFormField(
-                controller: _titleController,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  labelText: 'Title',
-                  hintText: 'e.g. Grocery shopping',
-                  prefixIcon: Icon(Icons.edit_note_rounded),
+                    if (n > 1000000000) return 'Amount is too large';
+                    return null;
+                  },
                 ),
-                validator: (value) => value == null || value.trim().isEmpty
-                    ? 'Please enter a title'
-                    : null,
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _amountController,
-                keyboardType:
-                    const TextInputType.numberWithOptions(decimal: true),
-                decoration: const InputDecoration(
-                  labelText: 'Amount',
-                  hintText: '0.00',
-                  prefixIcon: Icon(Icons.currency_rupee_rounded),
-                ),
-                validator: (value) {
-                  final amount = double.tryParse(value?.trim() ?? '');
-                  if (amount == null || !amount.isFinite || amount <= 0) {
-                    return 'Enter an amount greater than zero';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                value: _category,
-                decoration: const InputDecoration(
-                  labelText: 'Category',
-                  prefixIcon: Icon(Icons.category_outlined),
-                ),
-                items: _categories.map((category) {
-                  return DropdownMenuItem(
-                    value: category,
-                    child: Row(
-                      children: [
-                        Icon(_categoryIcon(category), size: 19, color: purple),
-                        const SizedBox(width: 10),
-                        Text(category),
-                      ],
-                    ),
-                  );
-                }).toList(),
-                onChanged: (value) {
-                  if (value != null) setState(() => _category = value);
-                },
-              ),
-              const SizedBox(height: 16),
-              InkWell(
-                onTap: _pickDate,
-                borderRadius: BorderRadius.circular(15),
-                child: Container(
-                  padding: const EdgeInsets.all(17),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(15),
-                    border: Border.all(color: Colors.grey.shade200),
+                const SizedBox(height: 12),
+                _label('Category'),
+                DropdownButtonFormField<String>(
+                  initialValue: category,
+                  isExpanded: true,
+                  menuMaxHeight: 280,
+                  borderRadius: BorderRadius.circular(14),
+                  dropdownColor: Colors.white,
+                  icon: const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    color: green,
                   ),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.calendar_month_outlined, color: purple),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          '${_date.day}/${_date.month}/${_date.year}',
-                          style: const TextStyle(fontWeight: FontWeight.w500),
+                  style: const TextStyle(
+                    color: deepPurple,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  decoration: _dropdownDecoration(
+                    hintText: 'Choose category',
+                    icon: Icons.category,
+                  ),
+                  items: cats
+                      .map(
+                        (v) => DropdownMenuItem(
+                          value: v,
+                          child: Text(v, overflow: TextOverflow.ellipsis),
                         ),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => category = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                _label('Payment method (record only)'),
+                DropdownButtonFormField<String>(
+                  initialValue: payment,
+                  isExpanded: true,
+                  menuMaxHeight: 280,
+                  borderRadius: BorderRadius.circular(14),
+                  dropdownColor: Colors.white,
+                  icon: const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    color: green,
+                  ),
+                  style: const TextStyle(
+                    color: deepPurple,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  decoration: _dropdownDecoration(
+                    hintText: 'Choose payment method',
+                    icon: Icons.payments,
+                  ),
+                  items: paymentTypes
+                      .map(
+                        (v) => DropdownMenuItem(
+                          value: v,
+                          child: Row(
+                            children: [
+                              Icon(paymentIcons[v], size: 18, color: green),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(v, overflow: TextOverflow.ellipsis),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => payment = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                _label('Date'),
+                TextButton.icon(
+                  onPressed: _pickDate,
+                  icon: const Icon(Icons.calendar_month, color: green),
+                  label: Text(
+                    DateFormat('dd MMM yyyy').format(date),
+                    style: const TextStyle(color: deepPurple),
+                  ),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size.fromHeight(48),
+                    alignment: Alignment.centerLeft,
+                    backgroundColor: pageBg,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(13),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 19),
+                SizedBox(
+                  width: double.infinity,
+                  height: 52,
+                  child: FilledButton(
+                    onPressed: saving ? null : _save,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: purple,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
                       ),
-                      const Icon(Icons.keyboard_arrow_down_rounded),
-                    ],
+                    ),
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      child: saving
+                          ? const SizedBox(
+                              key: ValueKey('busy'),
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Text(
+                              widget.entry == null
+                                  ? 'Save transaction'
+                                  : 'Update transaction',
+                              key: const ValueKey('label'),
+                            ),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 28),
-              FilledButton.icon(
-                onPressed: _saving ? null : _save,
-                icon: Icon(_isEditing ? Icons.save_outlined : Icons.add_rounded),
-                label: Text(
-                  _saving
-                      ? 'Saving...'
-                      : _isEditing
-                          ? 'UPDATE TRANSACTION'
-                          : 'SAVE TRANSACTION',
-                ),
-                style: FilledButton.styleFrom(
-                  backgroundColor: purple,
-                  padding: const EdgeInsets.symmetric(vertical: 17),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(15),
-                  ),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
+
+  Widget _typeButton(String value, Color color) {
+    final selected = type == value;
+    return InkWell(
+      borderRadius: BorderRadius.circular(13),
+      onTap: () => setState(() {
+        type = value;
+        category = value == 'Income' ? 'Salary' : 'Food';
+      }),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(vertical: 13),
+        decoration: BoxDecoration(
+          color: selected ? color.withValues(alpha: .12) : pageBg,
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(color: selected ? color : Colors.transparent),
+        ),
+        child: Center(
+          child: Text(
+            value,
+            style: TextStyle(color: color, fontWeight: FontWeight.bold),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _label(String s) => Padding(
+    padding: const EdgeInsets.only(bottom: 7),
+    child: Text(
+      s,
+      style: const TextStyle(
+        fontWeight: FontWeight.w600,
+        fontSize: 12,
+        color: deepPurple,
+      ),
+    ),
+  );
+  InputDecoration _decoration(String hint, IconData icon) => InputDecoration(
+    hintText: hint,
+    prefixIcon: Icon(icon, color: purple, size: 19),
+    filled: true,
+    fillColor: pageBg,
+    contentPadding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(13),
+      borderSide: BorderSide.none,
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(13),
+      borderSide: BorderSide.none,
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(13),
+      borderSide: const BorderSide(color: purple),
+    ),
+  );
+
+  Future<void> _pickDate() async {
+    final d = await showDatePicker(
+      context: context,
+      initialDate: date,
+      firstDate: DateTime(2000),
+      lastDate: DateTime.now().add(const Duration(days: 366)),
+    );
+    if (d != null) setState(() => date = d);
+  }
+
+  Future<void> _save() async {
+    if (saving) return; // blocks duplicate submissions
+    if (!formKey.currentState!.validate()) return;
+    SoundService.instance.play(SoundKind.click);
+    setState(() => saving = true);
+    try {
+      final data = <String, dynamic>{
+        'title': title.text.trim(),
+        'amount': double.parse(amount.text.trim()),
+        'category': category,
+        'date': date.toIso8601String(),
+        'type': type,
+        'payment_method': payment,
+      };
+      if (widget.entry == null) {
+        await DBHelper.insertTask(data);
+      } else {
+        await DBHelper.updateTask(widget.entry!['id'] as int, data);
+      }
+      // Only reached when the database write succeeded.
+      if (mounted) Navigator.pop(context, data);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => saving = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Save failed: $e'), backgroundColor: red),
+      );
+    }
+  }
 }
 
-// ---------------- CATEGORY ICONS ----------------
+class BudgetDialog extends StatefulWidget {
+  const BudgetDialog({super.key});
+  @override
+  State<BudgetDialog> createState() => _BudgetDialogState();
+}
 
-IconData _categoryIcon(String category) {
-  switch (category.toLowerCase()) {
+class _BudgetDialogState extends State<BudgetDialog> {
+  final amount = TextEditingController();
+  String category = 'Food';
+  final categories = [
+    'Food',
+    'Shopping',
+    'Travel',
+    'Health',
+    'Education',
+    'Bills',
+    'Entertainment',
+    'Rent',
+    'Other',
+  ];
+  @override
+  void dispose() {
+    amount.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Set monthly budget'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: category,
+          isExpanded: true,
+          menuMaxHeight: 280,
+          borderRadius: BorderRadius.circular(14),
+          dropdownColor: Colors.white,
+          icon: const Icon(Icons.keyboard_arrow_down_rounded, color: green),
+          style: const TextStyle(
+            color: deepPurple,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+          ),
+          decoration: _dropdownDecoration(
+            labelText: 'Category',
+            icon: Icons.category,
+          ),
+          items: categories
+              .map(
+                (v) => DropdownMenuItem(
+                  value: v,
+                  child: Text(v, overflow: TextOverflow.ellipsis),
+                ),
+              )
+              .toList(),
+          onChanged: (v) {
+            if (v != null) setState(() => category = v);
+          },
+        ),
+        TextField(
+          controller: amount,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(
+            labelText: 'Monthly limit',
+            prefixText: '₹ ',
+          ),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () {
+          final n = double.tryParse(amount.text);
+          if (n != null && n > 0) {
+            Navigator.pop(context, {'category': category, 'amount': n});
+          }
+        },
+        child: const Text('Save'),
+      ),
+    ],
+  );
+}
+
+class GoalDialog extends StatefulWidget {
+  const GoalDialog({super.key});
+  @override
+  State<GoalDialog> createState() => _GoalDialogState();
+}
+
+class _GoalDialogState extends State<GoalDialog> {
+  final title = TextEditingController(), target = TextEditingController();
+  DateTime? deadline;
+  @override
+  void dispose() {
+    title.dispose();
+    target.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Create savings goal'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        TextField(
+          controller: title,
+          decoration: const InputDecoration(labelText: 'Goal name'),
+        ),
+        TextField(
+          controller: target,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(
+            labelText: 'Target amount',
+            prefixText: '₹ ',
+          ),
+        ),
+        TextButton.icon(
+          onPressed: () async {
+            final d = await showDatePicker(
+              context: context,
+              initialDate: DateTime.now().add(const Duration(days: 90)),
+              firstDate: DateTime.now(),
+              lastDate: DateTime(2100),
+            );
+            if (d != null) setState(() => deadline = d);
+          },
+          icon: const Icon(Icons.event, color: green),
+          label: Text(
+            deadline == null
+                ? 'Optional target date'
+                : DateFormat('dd MMM yyyy').format(deadline!),
+          ),
+          style: TextButton.styleFrom(
+            backgroundColor: pageBg,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(
+        onPressed: () {
+          final n = double.tryParse(target.text);
+          if (title.text.trim().isNotEmpty && n != null && n > 0) {
+            Navigator.pop(context, {
+              'title': title.text.trim(),
+              'target': n,
+              'deadline': deadline?.toIso8601String(),
+            });
+          }
+        },
+        child: const Text('Create'),
+      ),
+    ],
+  );
+}
+
+class EmptyState extends StatelessWidget {
+  final IconData icon;
+  final String title, subtitle;
+  const EmptyState({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+  });
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 25),
+    child: Column(
+      children: [
+        Icon(icon, color: purple, size: 39),
+        const SizedBox(height: 9),
+        Text(
+          title,
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+            color: deepPurple,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          subtitle,
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.grey, fontSize: 11),
+        ),
+      ],
+    ),
+  );
+}
+
+String dateLabel(dynamic v) {
+  final d = DateTime.tryParse('$v');
+  return d == null ? '$v' : DateFormat('dd MMM yy').format(d);
+}
+
+IconData categoryIcon(String c) {
+  switch (c.toLowerCase()) {
     case 'food':
-      return Icons.restaurant_rounded;
-    case 'travel':
-      return Icons.directions_bus_rounded;
+      return Icons.restaurant;
     case 'shopping':
-      return Icons.shopping_bag_rounded;
-    case 'education':
-      return Icons.school_rounded;
-    case 'bills':
-      return Icons.receipt_long_rounded;
-    case 'health':
-      return Icons.medical_services_rounded;
+      return Icons.shopping_bag;
+    case 'travel':
+      return Icons.directions_car;
     case 'salary':
-      return Icons.payments_rounded;
+      return Icons.work;
+    case 'health':
+      return Icons.favorite;
+    case 'education':
+      return Icons.school;
+    case 'bills':
+      return Icons.receipt_long;
+    case 'entertainment':
+      return Icons.movie;
+    case 'freelance':
+      return Icons.laptop;
+    case 'rent':
+      return Icons.home;
+    case 'business':
+      return Icons.storefront;
+    case 'investment':
+      return Icons.trending_up;
+    case 'gift':
+      return Icons.card_giftcard;
     default:
-      return Icons.category_rounded;
+      return Icons.category;
   }
 }
