@@ -81,10 +81,41 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
     Navigator.pop(context);
   }
 
+  Widget _typePill(String t, IconData icon) {
+    final sel = _type == t;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _type = t),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 250),
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(
+            color: sel ? context.accent : Colors.transparent,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon,
+                  size: 18,
+                  color: sel ? Colors.white : AppColors.textSecondary),
+              const SizedBox(width: 6),
+              Text(t,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: sel ? Colors.white : AppColors.textSecondary,
+                  )),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_isEdit ? 'Edit Entry' : 'Add Entry')),
+      appBar: AppBar(title: Text(_isEdit ? 'Edit expense' : 'New expense')),
       body: ResponsiveBody(
         maxWidth: 600,
         child: Form(
@@ -92,34 +123,151 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
           child: ListView(
             padding: const EdgeInsets.only(bottom: AppSpacing.lg),
             children: [
-              Text('Expense type', style: AppTextStyles.subtitle),
-              const SizedBox(height: AppSpacing.sm),
-              SegmentedButton<String>(
-                expandedInsets: EdgeInsets.zero,
-                segments: const [
-                  ButtonSegment(
-                    value: 'Home',
-                    label: Text('Home'),
-                    icon: Icon(Icons.home_rounded),
-                  ),
-                  ButtonSegment(
-                    value: 'Work',
-                    label: Text('Work'),
-                    icon: Icon(Icons.work_rounded),
-                  ),
-                ],
-                selected: {_type},
-                onSelectionChanged: (s) => setState(() => _type = s.first),
+              // Big amount
+              Container(
+                padding: const EdgeInsets.symmetric(
+                    vertical: AppSpacing.lg, horizontal: AppSpacing.md),
+                decoration: BoxDecoration(
+                  gradient: AppColors.heroOf(context),
+                  borderRadius: BorderRadius.circular(24),
+                ),
+                child: Column(
+                  children: [
+                    Text('Amount',
+                        style: AppTextStyles.subtitle
+                            .copyWith(color: Colors.white70)),
+                    TextFormField(
+                      controller: _amount,
+                      textAlign: TextAlign.center,
+                      textInputAction: TextInputAction.next,
+                      keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true),
+                      inputFormatters: [
+                        FilteringTextInputFormatter.allow(
+                            RegExp(r'^\d*\.?\d{0,2}')),
+                      ],
+                      style: const TextStyle(
+                        fontSize: 40,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.white,
+                      ),
+                      cursorColor: Colors.white,
+                      decoration: InputDecoration(
+                        hintText: '0.00',
+                        hintStyle: const TextStyle(color: Colors.white38),
+                        prefixText: '₹ ',
+                        prefixStyle: const TextStyle(
+                            fontSize: 40,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white),
+                        filled: false,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        errorBorder: InputBorder.none,
+                        focusedErrorBorder: InputBorder.none,
+                        errorStyle: const TextStyle(color: Colors.white),
+                      ),
+                      validator: (v) {
+                        if (v == null || v.trim().isEmpty) {
+                          return 'Amount is required';
+                        }
+                        final n = double.tryParse(v.trim());
+                        if (n == null) return 'Enter a valid number';
+                        if (n <= 0) return 'Amount must be greater than 0';
+                        if (n > 10000000) return 'Amount is too large';
+                        return null;
+                      },
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: AppSpacing.md),
+              const SizedBox(height: AppSpacing.lg),
+
+              // Type
+              const Text('Type', style: AppTextStyles.subtitle),
+              const SizedBox(height: AppSpacing.sm),
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceOf(context),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: AppColors.borderOf(context)),
+                ),
+                child: Row(
+                  children: [
+                    _typePill('Home', Icons.home_rounded),
+                    _typePill('Work', Icons.work_rounded),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+
+              // Category chips
+              const Text('Category', style: AppTextStyles.subtitle),
+              const SizedBox(height: AppSpacing.sm),
+              FormField<String>(
+                initialValue: _category,
+                validator: (v) => v == null ? 'Select a category' : null,
+                builder: (state) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.sm,
+                      children: [
+                        for (final c in AppCategories.list)
+                          ChoiceChip(
+                            showCheckmark: false,
+                            avatar: Icon(AppCategories.icon(c),
+                                size: 18,
+                                color: _category == c
+                                    ? Colors.white
+                                    : AppColors.forCategory(c)),
+                            label: Text(c),
+                            labelStyle: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: _category == c
+                                  ? Colors.white
+                                  : Theme.of(context).colorScheme.onSurface,
+                            ),
+                            selected: _category == c,
+                            selectedColor: AppColors.forCategory(c),
+                            backgroundColor: AppColors.surfaceOf(context),
+                            side: BorderSide(
+                                color: _category == c
+                                    ? AppColors.forCategory(c)
+                                    : AppColors.borderOf(context)),
+                            onSelected: (_) {
+                              setState(() => _category = c);
+                              state.didChange(c);
+                            },
+                          ),
+                      ],
+                    ),
+                    if (state.hasError)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6, left: 4),
+                        child: Text(
+                          state.errorText!,
+                          style: const TextStyle(
+                              color: AppColors.expense, fontSize: 12),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+
+              // Title
               TextFormField(
                 controller: _title,
-                textInputAction: TextInputAction.next,
+                textInputAction: TextInputAction.done,
                 textCapitalization: TextCapitalization.sentences,
                 inputFormatters: [LengthLimitingTextInputFormatter(40)],
                 decoration: const InputDecoration(
-                  labelText: 'Title',
-                  prefixIcon: Icon(Icons.title_rounded),
+                  labelText: 'What was it for?',
+                  prefixIcon: Icon(Icons.edit_note_rounded),
                 ),
                 validator: (v) {
                   if (v == null || v.trim().isEmpty) return 'Title is required';
@@ -128,60 +276,8 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
                 },
               ),
               const SizedBox(height: AppSpacing.md),
-              TextFormField(
-                controller: _amount,
-                textInputAction: TextInputAction.next,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                inputFormatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d{0,2}')),
-                ],
-                decoration: const InputDecoration(
-                  labelText: 'Amount (Rs.)',
-                  prefixIcon: Icon(Icons.currency_rupee_rounded),
-                ),
-                validator: (v) {
-                  if (v == null || v.trim().isEmpty) {
-                    return 'Amount is required';
-                  }
-                  final n = double.tryParse(v.trim());
-                  if (n == null) return 'Enter a valid number';
-                  if (n <= 0) return 'Amount must be greater than 0';
-                  if (n > 10000000) return 'Amount is too large';
-                  return null;
-                },
-              ),
-              const SizedBox(height: AppSpacing.md),
-              DropdownButtonFormField<String>(
-                initialValue: _category,
-                isExpanded: true,
-                decoration: const InputDecoration(
-                  labelText: 'Category',
-                  prefixIcon: Icon(Icons.category_rounded),
-                ),
-                items: AppCategories.list
-                    .map(
-                      (c) => DropdownMenuItem(
-                        value: c,
-                        child: Row(
-                          children: [
-                            Icon(
-                              AppCategories.icon(c),
-                              size: 20,
-                              color: AppColors.forCategory(c),
-                            ),
-                            const SizedBox(width: AppSpacing.sm),
-                            Text(c),
-                          ],
-                        ),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (v) => setState(() => _category = v),
-                validator: (v) => v == null ? 'Select a category' : null,
-              ),
-              const SizedBox(height: AppSpacing.md),
+
+              // Date
               InkWell(
                 onTap: _pickDate,
                 borderRadius: BorderRadius.circular(AppSpacing.radius),
@@ -189,16 +285,17 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
                   decoration: const InputDecoration(
                     labelText: 'Date',
                     prefixIcon: Icon(Icons.event_rounded),
-                    suffixIcon: Icon(Icons.calendar_today_rounded),
+                    suffixIcon: Icon(Icons.keyboard_arrow_down_rounded),
                   ),
                   child: Text(DateFormat('dd MMM yyyy').format(_date)),
                 ),
               ),
               const SizedBox(height: AppSpacing.xl),
+
               FilledButton.icon(
                 onPressed: _save,
-                icon: const Icon(Icons.save_rounded),
-                label: Text(_isEdit ? 'Update Entry' : 'Save Entry'),
+                icon: const Icon(Icons.check_rounded),
+                label: Text(_isEdit ? 'Update expense' : 'Save expense'),
               ),
             ],
           ),

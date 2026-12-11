@@ -57,6 +57,20 @@ class AuthProvider extends ChangeNotifier {
     return null;
   }
 
+  /// Returns null on success, or an error message.
+  Future<String?> changePassword(String oldPassword, String newPassword) async {
+    final user = _currentUser;
+    if (user == null) return 'You are not logged in';
+    final prefs = await SharedPreferences.getInstance();
+    final users = _readUsers(prefs);
+    if (users[user] != _hash(oldPassword)) {
+      return 'Current password is incorrect';
+    }
+    users[user] = _hash(newPassword);
+    await prefs.setString(_usersKey, jsonEncode(users));
+    return null;
+  }
+
   Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_sessionKey);

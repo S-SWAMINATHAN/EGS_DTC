@@ -16,15 +16,23 @@ class AppTextStyles {
   static const TextStyle subtitle = TextStyle(
     fontSize: 14,
     fontWeight: FontWeight.w500,
+    color: Color(0xFF6B7280),
   );
 
-  static const TextStyle body = TextStyle(fontSize: 14);
+  static const TextStyle body = TextStyle(
+    fontSize: 14,
+  );
 
-  static const TextStyle caption = TextStyle(fontSize: 12);
+  static const TextStyle caption = TextStyle(
+    fontSize: 12,
+    color: Color(0xFF6B7280),
+  );
 
+  // Used on gradient headers, so it is white.
   static const TextStyle amount = TextStyle(
-    fontSize: 16,
-    fontWeight: FontWeight.w700,
+    fontSize: 26,
+    fontWeight: FontWeight.w800,
+    color: Colors.white,
   );
 
   static const TextTheme textTheme = TextTheme(
