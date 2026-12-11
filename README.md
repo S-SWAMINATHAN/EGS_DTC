@@ -1,24 +1,38 @@
-# Personal Task & Expense Tracker
+# SpendWise - Personal Expense Tracker
 
-A Flutter mobile app to record, edit, delete and summarise expenses.
+A Flutter app to track Home and Work expenses with a live budget, charts and insights.
 
 ## Features
-- Dashboard with total summary card and scrollable entry list
-- Add / Edit form with validation (title, amount, category, date)
-- Category-wise summary screen
-- Local storage using SQLite (sqflite), data persists after restart
-- State management using Provider
+- Login and Register (each user sees only their own data)
+- Add, edit, delete expenses with Undo
+- Quick Add (type "lunch 120")
+- Monthly budget with live progress bar and mood pet
+- Charts, smart insights, streaks and badges
+- Month picker and search
+- Dark mode and accent colors
+- Profile with avatar or photo
 
 ## Tech Stack
-Flutter, Dart, Provider, sqflite, intl
+Flutter (Dart), Provider, SQLite (sqflite), shared_preferences, fl_chart
 
-## How to Run
-1. git clone <repo-link>
-2. flutter pub get
-3. flutter run
+## State Management
+Provider (ChangeNotifier). The UI updates automatically when data changes.
+Loading, error and empty states are handled.
+
+## Run
+flutter pub get
+flutter run
+
+## APK
+[Download APK](apk/SpendWise.apk)
 
 ## Screenshots
-See the screenshots folder.
+![Login](screenshots/login.png)
+![Dashboard](screenshots/dashboard.png)
+![Add Expense](screenshots/add_expense.png)
+![Insights](screenshots/insights.png)
+![Profile](screenshots/profile.png)
+![Dark Mode](screenshots/dark_mode.png)
 
-## Author
-S. Gopika
+## Known limitations
+Data is stored locally on each device. Cloud sync and password reset are planned with Firebase Authentication.
