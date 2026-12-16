@@ -10,10 +10,20 @@ ExpenseFlow is an offline personal finance and task tracker built with Flutter a
 - SQLite persistence and automatic dashboard refresh
 - Monthly budgets and spending alerts
 - Savings goals and contributions
-- Monthly financial reports and previous-month comparisons
+- Daily, weekly, monthly, yearly and custom-range financial reports
+- Branded PDF and three-sheet Excel exports from saved transaction data
+- Profile editing, local profile photos, currency and theme preferences
+- Persistent transaction rewards, coupon redemption, refunds and history
+- Home, Transactions, Reports, Rewards and Profile navigation
+- Monthly comparison, six-month spending trends and recent activity
 - Reward coin wallet and preserved transaction animations
 - Piggy-bank coin insertion and wallet cash-flying feedback
 - Offline use on Android
+
+The coupon catalogue is explicitly marked as sample/offline content; it is not
+a live provider or a real brand partnership. Profile preferences use an
+additive SQLite migration, and existing transactions are retained. The reward
+ledger is stored separately and awards coins once per new transaction ID.
 
 ## Development
 ```bash
@@ -31,6 +41,10 @@ The release APK is generated at:
 A copy is available at:
 
 `release/app-release.apk`
+
+PDF export opens the Android print/save interface. Excel and combined report
+exports open the native share sheet so the user can save or send the generated
+files.
 
 ## Release submission
 1. Review changes with `git diff --stat`.

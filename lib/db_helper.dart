@@ -23,7 +23,7 @@ class DBHelper {
     final path = join(await getDatabasesPath(), 'tasks.db');
     return openDatabase(
       path,
-      version: 4,
+      version: 5,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE users(
@@ -160,6 +160,9 @@ class DBHelper {
           await db.execute('DROP TABLE budgets');
           await db.execute('ALTER TABLE budgets_v4 RENAME TO budgets');
         }
+        if (oldVersion < 5) {
+          await _createProfileTable(db);
+        }
       },
     );
   }
@@ -185,13 +188,25 @@ class DBHelper {
         deadline TEXT
       )
     ''');
+    await _createProfileTable(db);
+  }
+
+  static Future<void> _createProfileTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS user_preferences(
+        user_id INTEGER PRIMARY KEY,
+        phone TEXT,
+        profile_image TEXT,
+        currency TEXT NOT NULL DEFAULT 'INR',
+        theme TEXT NOT NULL DEFAULT 'Light',
+        notifications_enabled INTEGER NOT NULL DEFAULT 1
+      )
+    ''');
   }
 
   static String _newSalt() {
     final random = Random.secure();
-    return base64Url.encode(
-      List<int>.generate(16, (_) => random.nextInt(256)),
-    );
+    return base64Url.encode(List<int>.generate(16, (_) => random.nextInt(256)));
   }
 
   static String _hash(String password, String salt) =>
@@ -204,9 +219,7 @@ class DBHelper {
   }) async {
     final db = await database;
     final normalizedEmail = email.trim().toLowerCase();
-    if (name.trim().isEmpty ||
-        normalizedEmail.isEmpty ||
-        password.length < 6) {
+    if (name.trim().isEmpty || normalizedEmail.isEmpty || password.length < 6) {
       throw Exception('Enter a name and use a password with 6+ characters');
     }
     final existing = await db.query(
@@ -234,14 +247,14 @@ class DBHelper {
     );
     if (legacy.isNotEmpty) {
       final legacyId = legacy.first['id'] as int;
-      await db.execute(
-        'UPDATE tasks SET user_id = ? WHERE user_id = ?',
-        [id, legacyId],
-      );
-      await db.execute(
-        'UPDATE budgets SET user_id = ? WHERE user_id = ?',
-        [id, legacyId],
-      );
+      await db.execute('UPDATE tasks SET user_id = ? WHERE user_id = ?', [
+        id,
+        legacyId,
+      ]);
+      await db.execute('UPDATE budgets SET user_id = ? WHERE user_id = ?', [
+        id,
+        legacyId,
+      ]);
       await db.execute(
         'UPDATE savings_goals SET user_id = ? WHERE user_id = ?',
         [id, legacyId],
@@ -283,13 +296,73 @@ class DBHelper {
     return rows.first;
   }
 
+  static Future<Map<String, dynamic>> getProfile() async {
+    final id = currentUserId;
+    if (id == null) throw StateError('No signed-in user');
+    final db = await database;
+    final rows = await db.query(
+      'user_preferences',
+      where: 'user_id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) {
+      await db.insert('user_preferences', {'user_id': id});
+    }
+    final preferences = rows.isEmpty ? <String, Object?>{} : rows.first;
+    final user = await getUser(id);
+    return {
+      ...user,
+      'phone': preferences['phone'],
+      'profile_image': preferences['profile_image'],
+      'currency': preferences['currency'] ?? 'INR',
+      'theme': preferences['theme'] ?? 'Light',
+      'notifications_enabled':
+          (preferences['notifications_enabled'] as num?)?.toInt() ?? 1,
+    };
+  }
+
+  static Future<void> saveProfile({
+    required String name,
+    required String email,
+    required String? phone,
+    required String? profileImage,
+    required String currency,
+    required String theme,
+    required bool notificationsEnabled,
+  }) async {
+    final id = currentUserId;
+    if (id == null) throw StateError('No signed-in user');
+    final normalizedName = name.trim();
+    final normalizedEmail = email.trim().toLowerCase();
+    if (normalizedName.isEmpty || !normalizedEmail.contains('@')) {
+      throw ArgumentError('Enter a name and a valid email address');
+    }
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.update(
+        'users',
+        {'name': normalizedName, 'email': normalizedEmail},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      await txn.insert('user_preferences', {
+        'user_id': id,
+        'phone': phone?.trim().isEmpty == true ? null : phone?.trim(),
+        'profile_image': profileImage,
+        'currency': currency,
+        'theme': theme,
+        'notifications_enabled': notificationsEnabled ? 1 : 0,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+    currentUser = await getUser(id);
+  }
+
   static Future<void> setSession(Map<String, dynamic> user) async {
     currentUser = Map<String, dynamic>.from(user);
-    await (await database).update(
-      'app_session',
-      {'user_id': user['id']},
-      where: 'id = 1',
-    );
+    await (await database).update('app_session', {
+      'user_id': user['id'],
+    }, where: 'id = 1');
   }
 
   static Future<void> _restoreSession() async {
@@ -308,18 +381,13 @@ class DBHelper {
 
   static Future<void> logout() async {
     currentUser = null;
-    await (await database).update(
-      'app_session',
-      {'user_id': null},
-      where: 'id = 1',
-    );
+    await (await database).update('app_session', {
+      'user_id': null,
+    }, where: 'id = 1');
   }
 
   static Future<int> insertTask(Map<String, dynamic> task) async =>
-      (await database).insert('tasks', {
-        ...task,
-        'user_id': currentUserId,
-      });
+      (await database).insert('tasks', {...task, 'user_id': currentUserId});
 
   static Future<List<Map<String, dynamic>>> getTasks() async =>
       (await database).query(
@@ -346,12 +414,11 @@ class DBHelper {
         whereArgs: [id, currentUserId],
       );
 
-  static Future<int> deleteTask(int id) async =>
-      (await database).delete(
-        'tasks',
-        where: 'id = ? AND user_id = ?',
-        whereArgs: [id, currentUserId],
-      );
+  static Future<int> deleteTask(int id) async => (await database).delete(
+    'tasks',
+    where: 'id = ? AND user_id = ?',
+    whereArgs: [id, currentUserId],
+  );
 
   static Future<List<Map<String, dynamic>>> getBudgets(String month) async =>
       (await database).query(
@@ -366,24 +433,19 @@ class DBHelper {
     required String month,
   }) async {
     final db = await database;
-    return db.insert(
-      'budgets',
-      {
-        'user_id': currentUserId,
-        'category': category,
-        'amount': amount,
-        'month': month,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    return db.insert('budgets', {
+      'user_id': currentUserId,
+      'category': category,
+      'amount': amount,
+      'month': month,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
-  static Future<int> deleteBudget(int id) async =>
-      (await database).delete(
-        'budgets',
-        where: 'id = ? AND user_id = ?',
-        whereArgs: [id, currentUserId],
-      );
+  static Future<int> deleteBudget(int id) async => (await database).delete(
+    'budgets',
+    where: 'id = ? AND user_id = ?',
+    whereArgs: [id, currentUserId],
+  );
 
   static Future<List<Map<String, dynamic>>> getGoals() async =>
       (await database).query(
@@ -407,10 +469,9 @@ class DBHelper {
         whereArgs: [id, currentUserId],
       );
 
-  static Future<int> deleteGoal(int id) async =>
-      (await database).delete(
-        'savings_goals',
-        where: 'id = ? AND user_id = ?',
-        whereArgs: [id, currentUserId],
-      );
+  static Future<int> deleteGoal(int id) async => (await database).delete(
+    'savings_goals',
+    where: 'id = ? AND user_id = ?',
+    whereArgs: [id, currentUserId],
+  );
 }

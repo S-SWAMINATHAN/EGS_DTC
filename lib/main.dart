@@ -5,11 +5,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'package:intl/intl.dart';
+import 'package:printing/printing.dart';
 
 import 'coin_store.dart';
 import 'db_helper.dart';
 import 'db_init.dart';
+import 'profile_page.dart';
 import 'reward_popup.dart';
+import 'report_export.dart';
+import 'rewards_page.dart';
 import 'sound_service.dart';
 import 'transaction_animations.dart';
 
@@ -34,12 +38,57 @@ const chartColors = [
   Color(0xFF75B09C),
   Color(0xFFB56B5B),
 ];
-final cash = NumberFormat.currency(
+NumberFormat cash = NumberFormat.currency(
   locale: 'en_IN',
   symbol: '₹',
   decimalDigits: 0,
 );
+final appThemeMode = ValueNotifier<ThemeMode>(ThemeMode.light);
+
+String currencySymbol(String currency) => switch (currency) {
+  'USD' => r'$',
+  'EUR' => '€',
+  'GBP' => '£',
+  _ => '₹',
+};
+
+void setCurrencyFormat(String currency) {
+  cash = NumberFormat.currency(
+    locale: currency == 'INR' ? 'en_IN' : 'en_US',
+    symbol: currencySymbol(currency),
+    decimalDigits: 0,
+  );
+}
+
 String monthKey(DateTime d) => DateFormat('yyyy-MM').format(d);
+
+DateTime _calendarDate(DateTime date) =>
+    DateTime(date.year, date.month, date.day);
+
+DateTime? _parseCalendarDate(Object? value) {
+  final raw = value?.toString() ?? '';
+  final datePart = raw.length >= 10
+      ? DateTime.tryParse(raw.substring(0, 10))
+      : null;
+  final parsed = datePart ?? DateTime.tryParse(raw);
+  return parsed == null ? null : _calendarDate(parsed);
+}
+
+double? _parseAmount(String value) {
+  final normalized = value.trim().replaceAll(',', '');
+  if (normalized.isEmpty) return null;
+  final amount = double.tryParse(normalized);
+  return amount == null || !amount.isFinite ? null : amount;
+}
+
+String _formatExactCurrency(double amount) {
+  final decimalDigits = amount == amount.truncateToDouble() ? 0 : 2;
+  return NumberFormat.currency(
+    locale: cash.locale,
+    symbol: cash.currencySymbol,
+    decimalDigits: decimalDigits,
+  ).format(amount);
+}
 
 InputDecoration _dropdownDecoration({
   String? labelText,
@@ -98,42 +147,63 @@ InputDecoration _authInputDecoration(String label, IconData icon) =>
 class ExpenseFlowApp extends StatelessWidget {
   const ExpenseFlowApp({super.key});
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'ExpenseFlow',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      useMaterial3: true,
-      scaffoldBackgroundColor: pageBg,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: green,
-        brightness: Brightness.light,
-        primary: green,
-        secondary: orange,
-        surface: pageBg,
-      ),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: pageBg,
-        foregroundColor: deepPurple,
-        elevation: 0,
-      ),
-      navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: Colors.white,
-        indicatorColor: green.withValues(alpha: .14),
-        labelTextStyle: WidgetStateProperty.resolveWith(
-          (states) => TextStyle(
-            color: states.contains(WidgetState.selected) ? green : deepPurple,
-            fontSize: 11,
-            fontWeight: states.contains(WidgetState.selected)
-                ? FontWeight.w700
-                : FontWeight.w500,
+  Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
+    valueListenable: appThemeMode,
+    builder: (context, mode, _) => MaterialApp(
+      title: 'ExpenseFlow',
+      debugShowCheckedModeBanner: false,
+      themeMode: mode,
+      theme: ThemeData(
+        useMaterial3: true,
+        scaffoldBackgroundColor: pageBg,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: green,
+          brightness: Brightness.light,
+          primary: green,
+          secondary: orange,
+          surface: pageBg,
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: pageBg,
+          foregroundColor: deepPurple,
+          elevation: 0,
+        ),
+        navigationBarTheme: NavigationBarThemeData(
+          backgroundColor: Colors.white,
+          indicatorColor: green.withValues(alpha: .14),
+          labelTextStyle: WidgetStateProperty.resolveWith(
+            (states) => TextStyle(
+              color: states.contains(WidgetState.selected) ? green : deepPurple,
+              fontSize: 11,
+              fontWeight: states.contains(WidgetState.selected)
+                  ? FontWeight.w700
+                  : FontWeight.w500,
+            ),
           ),
         ),
+        pageTransitionsTheme: const PageTransitionsTheme(
+          builders: {TargetPlatform.android: ZoomPageTransitionsBuilder()},
+        ),
       ),
-      pageTransitionsTheme: const PageTransitionsTheme(
-        builders: {TargetPlatform.android: ZoomPageTransitionsBuilder()},
+      darkTheme: ThemeData(
+        useMaterial3: true,
+        brightness: Brightness.dark,
+        scaffoldBackgroundColor: const Color(0xFF142125),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: green,
+          brightness: Brightness.dark,
+          primary: const Color(0xFF49C7A7),
+          secondary: orange,
+          surface: const Color(0xFF1E3035),
+        ),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Color(0xFF142125),
+          foregroundColor: Colors.white,
+          elevation: 0,
+        ),
       ),
+      home: const AuthGate(),
     ),
-    home: const AuthGate(),
   );
 }
 
@@ -154,6 +224,13 @@ class _AuthGateState extends State<AuthGate> {
 
   Future<void> _restore() async {
     await DBHelper.database;
+    if (DBHelper.currentUserId != null) {
+      final profile = await DBHelper.getProfile();
+      setCurrencyFormat('${profile['currency'] ?? 'INR'}');
+      appThemeMode.value = profile['theme'] == 'Dark'
+          ? ThemeMode.dark
+          : ThemeMode.light;
+    }
     if (!mounted) return;
     setState(() => loading = false);
   }
@@ -280,7 +357,6 @@ class _AuthScreenState extends State<AuthScreen> {
                     child: AutofillGroup(
                       child: Form(
                         key: formKey,
-                        autovalidateMode: AutovalidateMode.onUserInteraction,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -504,13 +580,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   List<Map<String, dynamic>> entries = [], budgets = [], goals = [];
   List<Map<String, dynamic>> reportBudgets = [];
   bool loading = true, failed = false;
+  bool exporting = false;
   int tab = 0;
   int? selectedCat;
   String filter = 'All',
       query = '',
       categoryFilter = 'All',
       sortMode = 'Newest';
+  String reportPeriod = 'Monthly';
   DateTime reportMonth = DateTime.now();
+  DateTime reportAnchor = DateTime.now();
+  DateTime? customReportStart, customReportEnd;
   late final AnimationController intro = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 800),
@@ -521,6 +601,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     super.initState();
     final userId = DBHelper.currentUserId;
     if (userId != null) CoinStore.instance.setUser(userId);
+    DBHelper.getProfile()
+        .then((profile) {
+          setCurrencyFormat('${profile['currency'] ?? 'INR'}');
+          appThemeMode.value = profile['theme'] == 'Dark'
+              ? ThemeMode.dark
+              : ThemeMode.light;
+          if (mounted) setState(() {});
+        })
+        .catchError((Object error) {
+          if (mounted) toast('Could not load preferences: $error', error: true);
+        });
     SoundService.instance.load();
     refreshAll();
   }
@@ -532,6 +623,24 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   Future<void> _logout() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Log out?'),
+        content: const Text('Your saved data will remain on this device.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Log out'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
     await DBHelper.logout();
     await CoinStore.instance.setUser(null);
     if (!mounted) return;
@@ -591,7 +700,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   bool _isThisMonth(Map<String, dynamic> e) =>
-      monthKey(DateTime.tryParse('${e['date']}') ?? DateTime.now()) ==
+      monthKey(_parseCalendarDate(e['date']) ?? DateTime.now()) ==
       monthKey(DateTime.now());
 
   double _sum(Iterable<Map<String, dynamic>> list) =>
@@ -691,13 +800,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     int? earned;
     int? newBalance;
     try {
-      newBalance = await CoinStore.instance.award(
-        CoinStore.coinsPerTransaction,
+      final award = await CoinStore.instance.awardForTransaction(
+        saved['id'] as int,
       );
-      earned = CoinStore.coinsPerTransaction;
-    } catch (_) {
+      newBalance = award.balance;
+      if (award.earned) earned = CoinStore.coinsPerTransaction;
+    } catch (e) {
       if (mounted) {
-        toast('Transaction saved, but coins could not be added', error: true);
+        toast(
+          'Transaction saved, but coins could not be added: $e',
+          error: true,
+        );
       }
     }
     if (!mounted) return;
@@ -719,13 +832,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     if (matches.isEmpty) return;
     final limit = (matches.first['amount'] as num).toDouble();
     final amt = (saved['amount'] as num).toDouble();
-    final d = DateTime.tryParse('${saved['date']}') ?? DateTime.now();
+    final d = _parseCalendarDate(saved['date']) ?? DateTime.now();
     if (monthKey(d) != monthKey(DateTime.now())) return;
     final spent = _spentFor(cat);
     if (limit > 0 && spent > limit && spent - amt <= limit) {
       SoundService.instance.play(SoundKind.alert);
       toast(
-        'Budget exceeded for $cat by ${cash.format(spent - limit)}',
+        'Budget exceeded for $cat by ${_formatExactCurrency(spent - limit)}',
         error: true,
       );
     }
@@ -818,19 +931,55 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             ),
           ),
         ),
-        IconButton(
-          tooltip: 'Refresh',
-          onPressed: () {
-            SoundService.instance.play(SoundKind.click);
-            refreshAll();
-          },
-          icon: const Icon(Icons.refresh_rounded, color: deepPurple),
-        ),
-        IconButton(
-          tooltip: 'Logout',
-          onPressed: _logout,
-          icon: const Icon(Icons.logout_rounded, color: deepPurple),
-        ),
+        if (MediaQuery.sizeOf(context).width >= 400)
+          IconButton(
+            tooltip: 'Refresh',
+            onPressed: () {
+              SoundService.instance.play(SoundKind.click);
+              refreshAll();
+            },
+            icon: const Icon(Icons.refresh_rounded, color: deepPurple),
+          ),
+        if (MediaQuery.sizeOf(context).width < 400)
+          PopupMenuButton<String>(
+            tooltip: 'More options',
+            onSelected: (value) {
+              if (value == 'refresh') {
+                SoundService.instance.play(SoundKind.click);
+                refreshAll();
+              } else {
+                _logout();
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'refresh',
+                child: Row(
+                  children: [
+                    Icon(Icons.refresh_rounded),
+                    SizedBox(width: 8),
+                    Text('Refresh'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'logout',
+                child: Row(
+                  children: [
+                    Icon(Icons.logout_rounded),
+                    SizedBox(width: 8),
+                    Text('Logout'),
+                  ],
+                ),
+              ),
+            ],
+          )
+        else
+          IconButton(
+            tooltip: 'Logout',
+            onPressed: _logout,
+            icon: const Icon(Icons.logout_rounded, color: deepPurple),
+          ),
         const SizedBox(width: 2),
       ],
     ),
@@ -848,15 +997,28 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   index: tab,
                   children: [
                     _dashboard(),
+                    _transactionsPage(),
+                    _reportsPage(),
+                    const RewardsPage(),
+                    ProfilePage(
+                      onPreferencesChanged: (currency, theme) {
+                        setState(() {
+                          setCurrencyFormat(currency);
+                          appThemeMode.value = theme == 'Dark'
+                              ? ThemeMode.dark
+                              : ThemeMode.light;
+                        });
+                      },
+                      onLogout: _logout,
+                    ),
                     _budgetPage(),
                     _goalsPage(),
-                    _reportsPage(),
                   ],
                 ),
               ),
       ),
     ),
-    floatingActionButton: tab == 0 && !loading && !failed
+    floatingActionButton: (tab == 0 || tab == 1) && !loading && !failed
         ? FloatingActionButton.extended(
             onPressed: () => openEntry(),
             backgroundColor: green,
@@ -866,7 +1028,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           )
         : null,
     bottomNavigationBar: NavigationBar(
-      selectedIndex: tab,
+      selectedIndex: tab > 4 ? 0 : tab,
+      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
       onDestinationSelected: (v) {
         SoundService.instance.play(SoundKind.click);
         setState(() => tab = v);
@@ -878,19 +1041,24 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           label: 'Home',
         ),
         NavigationDestination(
-          icon: Icon(Icons.pie_chart_outline),
-          selectedIcon: Icon(Icons.pie_chart),
-          label: 'Budgets',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.savings),
-          selectedIcon: Icon(Icons.savings),
-          label: 'Savings',
+          icon: Icon(Icons.receipt_long_outlined),
+          selectedIcon: Icon(Icons.receipt_long),
+          label: 'Transactions',
         ),
         NavigationDestination(
           icon: Icon(Icons.analytics),
           selectedIcon: Icon(Icons.analytics),
           label: 'Reports',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.card_giftcard_outlined),
+          selectedIcon: Icon(Icons.card_giftcard),
+          label: 'Rewards',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.person_outline),
+          selectedIcon: Icon(Icons.person),
+          label: 'Profile',
         ),
       ],
     ),
@@ -946,6 +1114,45 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         DateFormat('EEEE, dd MMM yyyy').format(DateTime.now()),
         style: const TextStyle(color: Colors.grey, fontSize: 12),
       ),
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () => setState(() => tab = 1),
+              icon: const Icon(Icons.receipt_long, size: 17),
+              label: const Text(
+                'Transactions',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () => setState(() => tab = 3),
+              icon: const Icon(Icons.card_giftcard, size: 17),
+              label: const Text(
+                'Rewards',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          PopupMenuButton<String>(
+            tooltip: 'Budgets and savings',
+            icon: const Icon(Icons.more_horiz),
+            onSelected: (value) =>
+                setState(() => tab = value == 'budget' ? 5 : 6),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'budget', child: Text('Monthly budgets')),
+              PopupMenuItem(value: 'savings', child: Text('Savings goals')),
+            ],
+          ),
+        ],
+      ),
       const SizedBox(height: 17),
       _reveal(0, _balanceCard()),
       const SizedBox(height: 13),
@@ -964,9 +1171,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         ),
       ),
       const SizedBox(height: 13),
-      _reveal(2, _coinCard()),
+      _reveal(2, _monthlyComparisonCard()),
       const SizedBox(height: 13),
-      _reveal(3, _savingsCard()),
+      _reveal(3, _monthlyTrendsCard()),
+      const SizedBox(height: 13),
+      _reveal(4, _coinCard()),
+      const SizedBox(height: 13),
+      _reveal(5, _savingsCard()),
       const SizedBox(height: 22),
       _section('Spending by category', 'This month'),
       const SizedBox(height: 11),
@@ -976,7 +1187,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       const SizedBox(height: 11),
       _budgetOverview(),
       const SizedBox(height: 22),
-      _section('Transactions', 'Latest activity'),
+      _section('Recent transactions', 'Latest activity'),
       const SizedBox(height: 11),
       TextField(
         onChanged: (v) => setState(() => query = v),
@@ -985,6 +1196,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           prefixIcon: const Icon(Icons.search, color: purple),
           filled: true,
           fillColor: Colors.white,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 14,
+          ),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
             borderSide: BorderSide.none,
@@ -1001,66 +1216,104 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           Expanded(child: _transactionTypeCard('Expense', red)),
         ],
       ),
-      const SizedBox(height: 10),
+      const SizedBox(height: 13),
       Row(
         children: [
           Expanded(
-            child: DropdownButtonFormField<String>(
-              initialValue: categoryFilter,
-              isExpanded: true,
-              menuMaxHeight: 300,
-              borderRadius: BorderRadius.circular(14),
-              dropdownColor: Colors.white,
-              icon: const Icon(Icons.keyboard_arrow_down_rounded, color: green),
-              style: const TextStyle(
-                color: deepPurple,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
+            child: SizedBox(
+              height: 56,
+              child: DropdownButtonFormField<String>(
+                initialValue: categoryFilter,
+                isExpanded: true,
+                menuMaxHeight: math.min(
+                  280,
+                  MediaQuery.sizeOf(context).height * .4,
+                ),
+                borderRadius: BorderRadius.circular(14),
+                dropdownColor: Colors.white,
+                icon: const Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  color: green,
+                ),
+                style: const TextStyle(
+                  color: deepPurple,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+                decoration: _dropdownDecoration(labelText: 'Category').copyWith(
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 12,
+                  ),
+                ),
+                items:
+                    [
+                          'All',
+                          ...entries
+                              .map((e) => '${e['category']}')
+                              .toSet()
+                              .toList()
+                            ..sort(),
+                        ]
+                        .map(
+                          (v) => DropdownMenuItem(
+                            value: v,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              child: Text(v, overflow: TextOverflow.ellipsis),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                onChanged: (v) => setState(() => categoryFilter = v ?? 'All'),
               ),
-              decoration: _dropdownDecoration(labelText: 'Category'),
-              items:
-                  [
-                        'All',
-                        ...entries
-                            .map((e) => '${e['category']}')
-                            .toSet()
-                            .toList()
-                          ..sort(),
-                      ]
-                      .map(
-                        (v) => DropdownMenuItem(
-                          value: v,
-                          child: Text(v, overflow: TextOverflow.ellipsis),
-                        ),
-                      )
-                      .toList(),
-              onChanged: (v) => setState(() => categoryFilter = v ?? 'All'),
             ),
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: DropdownButtonFormField<String>(
-              initialValue: sortMode,
-              isExpanded: true,
-              menuMaxHeight: 300,
-              borderRadius: BorderRadius.circular(14),
-              dropdownColor: Colors.white,
-              icon: const Icon(Icons.keyboard_arrow_down_rounded, color: green),
-              style: const TextStyle(
-                color: deepPurple,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
+            child: SizedBox(
+              height: 56,
+              child: DropdownButtonFormField<String>(
+                initialValue: sortMode,
+                isExpanded: true,
+                menuMaxHeight: math.min(
+                  280,
+                  MediaQuery.sizeOf(context).height * .4,
+                ),
+                borderRadius: BorderRadius.circular(14),
+                dropdownColor: Colors.white,
+                icon: const Icon(
+                  Icons.keyboard_arrow_down_rounded,
+                  color: green,
+                ),
+                style: const TextStyle(
+                  color: deepPurple,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+                decoration: _dropdownDecoration(labelText: 'Sort').copyWith(
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 12,
+                  ),
+                ),
+                items: const ['Newest', 'Oldest', 'Highest', 'Lowest']
+                    .map(
+                      (v) => DropdownMenuItem(
+                        value: v,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Text(v, overflow: TextOverflow.ellipsis),
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (v) => setState(() => sortMode = v ?? 'Newest'),
               ),
-              decoration: _dropdownDecoration(labelText: 'Sort'),
-              items: const ['Newest', 'Oldest', 'Highest', 'Lowest']
-                  .map(
-                    (v) => DropdownMenuItem(
-                      value: v,
-                      child: Text(v, overflow: TextOverflow.ellipsis),
-                    ),
-                  )
-                  .toList(),
-              onChanged: (v) => setState(() => sortMode = v ?? 'Newest'),
             ),
           ),
         ],
@@ -1073,7 +1326,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           subtitle: 'Add a transaction to see it here.',
         )
       else
-        ...visibleEntries.take(40).map(_entryTile),
+        ...visibleEntries.take(5).map(_entryTile),
     ],
   );
 
@@ -1217,6 +1470,336 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           ],
         ),
       );
+
+  Widget _monthlyComparisonCard() {
+    final total = monthIncome + monthExpense;
+    final expenseShare = total == 0 ? 0.0 : monthExpense / total;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'This month',
+                  style: TextStyle(
+                    color: deepPurple,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              Text(
+                DateFormat('MMMM yyyy').format(DateTime.now()),
+                style: const TextStyle(color: Colors.grey, fontSize: 10),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(child: _monthlyValue('Income', monthIncome, green)),
+              const SizedBox(width: 14),
+              Expanded(child: _monthlyValue('Expenses', monthExpense, red)),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(8),
+            child: SizedBox(
+              height: 9,
+              child: Row(
+                children: [
+                  Expanded(
+                    flex: total == 0 ? 1 : (1000 * (1 - expenseShare)).round(),
+                    child: Container(color: green),
+                  ),
+                  Expanded(
+                    flex: total == 0 ? 1 : (1000 * expenseShare).round(),
+                    child: Container(color: red),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 7),
+          Text(
+            'Net savings ${cash.format(monthIncome - monthExpense)}',
+            style: TextStyle(
+              color: monthIncome >= monthExpense ? green : red,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _monthlyValue(String label, double amount, Color color) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+      const SizedBox(height: 3),
+      Text(
+        cash.format(amount),
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: color,
+          fontWeight: FontWeight.bold,
+          fontSize: 15,
+        ),
+      ),
+    ],
+  );
+
+  Widget _monthlyTrendsCard() {
+    final now = DateTime.now();
+    final lastMonths = List.generate(
+      6,
+      (index) => DateTime(now.year, now.month - 5 + index),
+    );
+    final totals = <String, (double, double)>{};
+    for (final entry in entries) {
+      final date = _parseCalendarDate(entry['date']);
+      if (date == null) continue;
+      final key = monthKey(date);
+      final current = totals[key] ?? (0, 0);
+      final amount = (entry['amount'] as num).toDouble();
+      totals[key] = entry['type'] == 'Income'
+          ? (current.$1 + amount, current.$2)
+          : (current.$1, current.$2 + amount);
+    }
+    final maxValue = totals.values.fold<double>(
+      0,
+      (max, value) => math.max(max, math.max(value.$1, value.$2)),
+    );
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        children: [
+          for (final month in lastMonths)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 43,
+                    child: Text(
+                      DateFormat('MMM').format(month),
+                      style: const TextStyle(color: Colors.grey, fontSize: 10),
+                    ),
+                  ),
+                  Expanded(
+                    child: Column(
+                      children: [
+                        _trendBar(
+                          totals[monthKey(month)]?.$1 ?? 0,
+                          maxValue,
+                          green,
+                        ),
+                        const SizedBox(height: 3),
+                        _trendBar(
+                          totals[monthKey(month)]?.$2 ?? 0,
+                          maxValue,
+                          red,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const Row(
+            children: [
+              Icon(Icons.circle, size: 8, color: green),
+              SizedBox(width: 4),
+              Text('Income', style: TextStyle(fontSize: 10)),
+              SizedBox(width: 12),
+              Icon(Icons.circle, size: 8, color: red),
+              SizedBox(width: 4),
+              Text('Expenses', style: TextStyle(fontSize: 10)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _trendBar(double value, double maxValue, Color color) =>
+      TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: maxValue <= 0 ? 0 : value / maxValue),
+        duration: const Duration(milliseconds: 450),
+        builder: (_, ratio, _) => Align(
+          alignment: Alignment.centerLeft,
+          child: FractionallySizedBox(
+            widthFactor: ratio.clamp(0, 1),
+            child: Container(
+              height: 5,
+              decoration: BoxDecoration(
+                color: color,
+                borderRadius: BorderRadius.circular(6),
+              ),
+            ),
+          ),
+        ),
+      );
+
+  Widget _transactionsPage() => ListView(
+    physics: const AlwaysScrollableScrollPhysics(),
+    padding: const EdgeInsets.fromLTRB(18, 16, 18, 100),
+    children: [
+      const Text(
+        'Transactions',
+        style: TextStyle(
+          fontSize: 23,
+          fontWeight: FontWeight.bold,
+          color: deepPurple,
+        ),
+      ),
+      Text(
+        '${visibleEntries.length} saved transaction${visibleEntries.length == 1 ? '' : 's'}',
+        style: const TextStyle(color: Colors.grey, fontSize: 12),
+      ),
+      const SizedBox(height: 14),
+      TextField(
+        onChanged: (value) => setState(() => query = value),
+        decoration: InputDecoration(
+          hintText: 'Search title, category or payment',
+          prefixIcon: const Icon(Icons.search, color: green),
+          filled: true,
+          fillColor: Colors.white,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 14,
+            vertical: 14,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: BorderSide.none,
+          ),
+        ),
+      ),
+      const SizedBox(height: 9),
+      Row(
+        children: [
+          for (final item in [
+            ('All', deepPurple),
+            ('Income', green),
+            ('Expense', red),
+          ]) ...[
+            if (item.$1 != 'All') const SizedBox(width: 8),
+            Expanded(child: _transactionTypeCard(item.$1, item.$2)),
+          ],
+        ],
+      ),
+      const SizedBox(height: 13),
+      Row(
+        children: [
+          Expanded(
+            child: SizedBox(
+              height: 56,
+              child: DropdownButtonFormField<String>(
+                initialValue: categoryFilter,
+                isExpanded: true,
+                menuMaxHeight: math.min(
+                  280,
+                  MediaQuery.sizeOf(context).height * .4,
+                ),
+                borderRadius: BorderRadius.circular(14),
+                decoration: _dropdownDecoration(labelText: 'Category').copyWith(
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 12,
+                  ),
+                ),
+                items:
+                    [
+                          'All',
+                          ...entries
+                              .map((entry) => '${entry['category']}')
+                              .toSet()
+                              .toList()
+                            ..sort(),
+                        ]
+                        .map(
+                          (value) => DropdownMenuItem(
+                            value: value,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                              ),
+                              child: Text(
+                                value,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                onChanged: (value) =>
+                    setState(() => categoryFilter = value ?? 'All'),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: SizedBox(
+              height: 56,
+              child: DropdownButtonFormField<String>(
+                initialValue: sortMode,
+                isExpanded: true,
+                menuMaxHeight: math.min(
+                  280,
+                  MediaQuery.sizeOf(context).height * .4,
+                ),
+                borderRadius: BorderRadius.circular(14),
+                decoration: _dropdownDecoration(labelText: 'Sort').copyWith(
+                  isDense: true,
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 12,
+                  ),
+                ),
+                items: const ['Newest', 'Oldest', 'Highest', 'Lowest']
+                    .map(
+                      (value) => DropdownMenuItem(
+                        value: value,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          child: Text(value),
+                        ),
+                      ),
+                    )
+                    .toList(),
+                onChanged: (value) =>
+                    setState(() => sortMode = value ?? 'Newest'),
+              ),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      if (visibleEntries.isEmpty)
+        const EmptyState(
+          icon: Icons.receipt_long,
+          title: 'No transactions found',
+          subtitle: 'Try changing your filters or add a transaction.',
+        )
+      else
+        ...visibleEntries.map(_entryTile),
+    ],
+  );
 
   Widget _coinCard() => ListenableBuilder(
     listenable: CoinStore.instance,
@@ -1610,7 +2193,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ),
             ),
             TextButton(
-              onPressed: () => setState(() => tab = 1),
+              onPressed: () => setState(() => tab = 5),
               child: const Text('Set budget'),
             ),
           ],
@@ -1636,7 +2219,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             Align(
               alignment: Alignment.centerRight,
               child: TextButton(
-                onPressed: () => setState(() => tab = 1),
+                onPressed: () => setState(() => tab = 5),
                 child: Text('View all ${budgets.length} budgets'),
               ),
             )
@@ -1698,7 +2281,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           Align(
             alignment: Alignment.centerLeft,
             child: Text(
-              '${cash.format(spent)} of ${cash.format(limit)}',
+              '${_formatExactCurrency(spent)} of ${_formatExactCurrency(limit)}',
               style: const TextStyle(color: Colors.grey, fontSize: 10),
             ),
           ),
@@ -1778,19 +2361,175 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     );
   }
 
+  ({DateTime start, DateTime end}) _reportRange() {
+    final anchor = DateTime(
+      reportAnchor.year,
+      reportAnchor.month,
+      reportAnchor.day,
+    );
+    switch (reportPeriod) {
+      case 'Daily':
+        return (start: anchor, end: anchor.add(const Duration(days: 1)));
+      case 'Weekly':
+        final monday = anchor.subtract(Duration(days: anchor.weekday - 1));
+        return (start: monday, end: monday.add(const Duration(days: 7)));
+      case 'Yearly':
+        final start = DateTime(anchor.year);
+        return (start: start, end: DateTime(anchor.year + 1));
+      case 'Custom':
+        final start =
+            customReportStart ?? DateTime(reportMonth.year, reportMonth.month);
+        final lastDay =
+            customReportEnd ??
+            DateTime(reportMonth.year, reportMonth.month + 1, 0);
+        return (
+          start: DateTime(start.year, start.month, start.day),
+          end: DateTime(lastDay.year, lastDay.month, lastDay.day + 1),
+        );
+      default:
+        final start = DateTime(reportMonth.year, reportMonth.month);
+        return (
+          start: start,
+          end: DateTime(reportMonth.year, reportMonth.month + 1),
+        );
+    }
+  }
+
+  List<Map<String, dynamic>> _entriesInRange(DateTime start, DateTime end) =>
+      entries.where((entry) {
+        final date = _parseCalendarDate(entry['date']);
+        return date != null && !date.isBefore(start) && date.isBefore(end);
+      }).toList();
+
+  Future<void> _pickReportDate() async {
+    if (reportPeriod == 'Custom') {
+      final range = await showDateRangePicker(
+        context: context,
+        firstDate: DateTime(2000),
+        lastDate: DateTime.now().add(const Duration(days: 366)),
+        initialDateRange: DateTimeRange(
+          start:
+              customReportStart ??
+              DateTime(reportMonth.year, reportMonth.month),
+          end:
+              customReportEnd ??
+              DateTime(reportMonth.year, reportMonth.month + 1, 0),
+        ),
+      );
+      if (range == null) return;
+      setState(() {
+        customReportStart = range.start;
+        customReportEnd = range.end;
+        reportAnchor = range.start;
+        reportMonth = DateTime(range.start.year, range.start.month);
+      });
+      await refreshAll();
+      return;
+    }
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: reportAnchor,
+      firstDate: DateTime(2000),
+      lastDate: DateTime.now().add(const Duration(days: 366)),
+    );
+    if (picked == null) return;
+    setState(() {
+      reportAnchor = picked;
+      reportMonth = DateTime(picked.year, picked.month);
+    });
+    await refreshAll();
+  }
+
+  Future<void> _exportReport(String format) async {
+    if (exporting) return;
+    final range = _reportRange();
+    final reportEntries = _entriesInRange(range.start, range.end);
+    final pdfName = ReportExporter.fileName(
+      range.start,
+      range.end.subtract(const Duration(days: 1)),
+      'pdf',
+    );
+    final excelName = ReportExporter.fileName(
+      range.start,
+      range.end.subtract(const Duration(days: 1)),
+      'xlsx',
+    );
+    setState(() => exporting = true);
+    try {
+      if (format == 'pdf') {
+        final bytes = await ReportExporter.createPdf(
+          transactions: reportEntries,
+          start: range.start,
+          end: range.end.subtract(const Duration(days: 1)),
+          currencySymbol: currencySymbol(
+            DBHelper.currentUser == null
+                ? 'INR'
+                : '${(await DBHelper.getProfile())['currency'] ?? 'INR'}',
+          ),
+        );
+        await Printing.layoutPdf(onLayout: (_) async => bytes, name: pdfName);
+      } else if (format == 'excel') {
+        final currency =
+            '${(await DBHelper.getProfile())['currency'] ?? 'INR'}';
+        final bytes = ReportExporter.createExcel(
+          transactions: reportEntries,
+          start: range.start,
+          end: range.end.subtract(const Duration(days: 1)),
+          currencyCode: currency,
+        );
+        await ReportExporter.shareExcel(bytes, excelName);
+      } else {
+        final currency =
+            '${(await DBHelper.getProfile())['currency'] ?? 'INR'}';
+        final pdf = await ReportExporter.createPdf(
+          transactions: reportEntries,
+          start: range.start,
+          end: range.end.subtract(const Duration(days: 1)),
+          currencySymbol: currencySymbol(currency),
+        );
+        final excel = ReportExporter.createExcel(
+          transactions: reportEntries,
+          start: range.start,
+          end: range.end.subtract(const Duration(days: 1)),
+          currencyCode: currency,
+        );
+        await ReportExporter.shareReports(
+          pdf: pdf,
+          excel: excel,
+          pdfName: pdfName,
+          excelName: excelName,
+        );
+      }
+    } catch (e) {
+      if (mounted) toast('Could not export report: $e', error: true);
+    } finally {
+      if (mounted) setState(() => exporting = false);
+    }
+  }
+
   Widget _reportsPage() {
+    final range = _reportRange();
+    final rangeEntries = _entriesInRange(range.start, range.end);
     final key = monthKey(reportMonth);
     final monthEntries = entries.where((e) {
-      final d = DateTime.tryParse('${e['date']}');
+      final d = _parseCalendarDate(e['date']);
       return d != null && monthKey(d) == key;
     }).toList();
-    final monthIncome = _sum(monthEntries.where((e) => e['type'] == 'Income'));
-    final monthExpense = _sum(monthEntries.where((e) => e['type'] != 'Income'));
-    final net = monthIncome - monthExpense;
+    final reportIncome = _sum(rangeEntries.where((e) => e['type'] == 'Income'));
+    final reportExpense = _sum(
+      rangeEntries.where((e) => e['type'] != 'Income'),
+    );
+    final net = reportIncome - reportExpense;
+    final monthlyIncome = _sum(
+      monthEntries.where((e) => e['type'] == 'Income'),
+    );
+    final monthlyExpense = _sum(
+      monthEntries.where((e) => e['type'] != 'Income'),
+    );
     final previous = DateTime(reportMonth.year, reportMonth.month - 1);
     final previousKey = monthKey(previous);
     final previousEntries = entries.where((e) {
-      final d = DateTime.tryParse('${e['date']}');
+      final d = _parseCalendarDate(e['date']);
       return d != null && monthKey(d) == previousKey;
     }).toList();
     final previousIncome = _sum(
@@ -1801,7 +2540,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     );
 
     final categoryTotals = <String, double>{};
-    for (final e in monthEntries.where((e) => e['type'] != 'Income')) {
+    for (final e in rangeEntries.where((e) => e['type'] != 'Income')) {
       final category = '${e['category']}';
       categoryTotals[category] =
           (categoryTotals[category] ?? 0) + (e['amount'] as num).toDouble();
@@ -1814,7 +2553,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 100),
       children: [
         const Text(
-          'Monthly reports',
+          'Financial reports',
           style: TextStyle(
             fontSize: 23,
             fontWeight: FontWeight.bold,
@@ -1822,48 +2561,121 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           ),
         ),
         const Text(
-          'Review income, spending and savings by month.',
+          'Export real transactions for any date range.',
           style: TextStyle(color: Colors.grey, fontSize: 12),
         ),
         const SizedBox(height: 14),
-        TextButton.icon(
-          onPressed: () async {
-            final picked = await showDatePicker(
-              context: context,
-              initialDate: reportMonth,
-              firstDate: DateTime(2000),
-              lastDate: DateTime.now().add(const Duration(days: 366)),
-              initialEntryMode: DatePickerEntryMode.calendar,
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final periodField = SizedBox(
+              height: 56,
+              child: DropdownButtonFormField<String>(
+                initialValue: reportPeriod,
+                isExpanded: true,
+                menuMaxHeight: math.min(
+                  280,
+                  MediaQuery.sizeOf(context).height * .4,
+                ),
+                decoration: _dropdownDecoration(labelText: 'Report period')
+                    .copyWith(
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 12,
+                      ),
+                    ),
+                items: const ['Daily', 'Weekly', 'Monthly', 'Yearly', 'Custom']
+                    .map(
+                      (period) =>
+                          DropdownMenuItem(value: period, child: Text(period)),
+                    )
+                    .toList(),
+                onChanged: (period) async {
+                  if (period == null) return;
+                  setState(() => reportPeriod = period);
+                  if (period == 'Custom') await _pickReportDate();
+                },
+              ),
             );
-            if (picked == null) return;
-            setState(() => reportMonth = DateTime(picked.year, picked.month));
-            await refreshAll();
+            final dateRangeButton = SizedBox(
+              height: 56,
+              child: TextButton.icon(
+                onPressed: _pickReportDate,
+                icon: const Icon(Icons.calendar_month, color: green),
+                label: Text(
+                  '${DateFormat('dd MMM').format(range.start)} – '
+                  '${DateFormat('dd MMM yyyy').format(range.end.subtract(const Duration(days: 1)))}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: deepPurple,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size.fromHeight(56),
+                  alignment: Alignment.centerLeft,
+                  backgroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+              ),
+            );
+            if (constraints.maxWidth < 460) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  periodField,
+                  const SizedBox(height: 8),
+                  dateRangeButton,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: periodField),
+                const SizedBox(width: 8),
+                Expanded(child: dateRangeButton),
+              ],
+            );
           },
-          icon: const Icon(Icons.calendar_month, color: green),
-          label: Text(
-            DateFormat('MMMM yyyy').format(reportMonth),
-            style: const TextStyle(
-              color: deepPurple,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          style: TextButton.styleFrom(
-            minimumSize: const Size.fromHeight(48),
-            backgroundColor: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-          ),
         ),
+        const SizedBox(height: 8),
+        if (exporting)
+          const LinearProgressIndicator(color: green)
+        else
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => _exportReport('pdf'),
+                icon: const Icon(Icons.picture_as_pdf_outlined),
+                label: const Text('Export PDF'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _exportReport('excel'),
+                icon: const Icon(Icons.table_view_outlined),
+                label: const Text('Export Excel'),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: () => _exportReport('share'),
+                icon: const Icon(Icons.share_outlined),
+                label: const Text('Share report'),
+              ),
+            ],
+          ),
         const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
-              child: _summary('Income', monthIncome, green, Icons.south_west),
+              child: _summary('Income', reportIncome, green, Icons.south_west),
             ),
             const SizedBox(width: 11),
             Expanded(
-              child: _summary('Expenses', monthExpense, red, Icons.north_east),
+              child: _summary('Expenses', reportExpense, red, Icons.north_east),
             ),
           ],
         ),
@@ -1878,7 +2690,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Monthly balance',
+                'Remaining balance / savings',
                 style: TextStyle(fontSize: 11, color: Colors.grey),
               ),
               const SizedBox(height: 5),
@@ -1892,7 +2704,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ),
               const SizedBox(height: 12),
               Text(
-                'Previous month: ${cash.format(previousIncome - previousExpense)} '
+                'Selected period ${DateFormat('dd MMM yyyy').format(range.start)} to '
+                '${DateFormat('dd MMM yyyy').format(range.end.subtract(const Duration(days: 1)))}. '
+                'Selected month: ${cash.format(monthlyIncome - monthlyExpense)} '
+                '(income ${cash.format(monthlyIncome)}, '
+                'expenses ${cash.format(monthlyExpense)}). Previous month: '
+                '${cash.format(previousIncome - previousExpense)} '
                 '(income ${cash.format(previousIncome)}, '
                 'expenses ${cash.format(previousExpense)})',
                 style: const TextStyle(fontSize: 11, color: Colors.grey),
@@ -1901,7 +2718,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           ),
         ),
         const SizedBox(height: 16),
-        _section('Category breakdown', 'Highest to lowest'),
+        _section('Category breakdown', 'Selected period'),
         const SizedBox(height: 8),
         Container(
           padding: const EdgeInsets.all(14),
@@ -1913,7 +2730,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ? const EmptyState(
                   icon: Icons.category,
                   title: 'No expense categories',
-                  subtitle: 'Expenses for this month will appear here.',
+                  subtitle: 'Expenses for this period will appear here.',
                 )
               : Column(
                   children: [
@@ -1997,13 +2814,24 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 children: [
                   Row(
                     children: [
-                      Expanded(child: Text('${b['category']}')),
-                      Text(
-                        '${cash.format(spent)} / ${cash.format(limit)}',
-                        style: TextStyle(
-                          color: over ? red : deepPurple,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
+                      Expanded(
+                        child: Text(
+                          '${b['category']}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      Flexible(
+                        child: Text(
+                          '${_formatExactCurrency(spent)} / ${_formatExactCurrency(limit)}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            color: over ? red : deepPurple,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ],
@@ -2023,8 +2851,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     alignment: Alignment.centerLeft,
                     child: Text(
                       over
-                          ? 'Over budget by ${cash.format(spent - limit)}'
-                          : '${cash.format(limit - spent)} remaining',
+                          ? 'Over budget by ${_formatExactCurrency(spent - limit)}'
+                          : '${_formatExactCurrency(limit - spent)} remaining',
                       style: TextStyle(color: over ? red : green, fontSize: 10),
                     ),
                   ),
@@ -2033,16 +2861,16 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             );
           }),
         const SizedBox(height: 16),
-        _section('Transactions', 'Selected month'),
+        _section('Transactions', 'Selected period'),
         const SizedBox(height: 8),
-        if (monthEntries.isEmpty)
+        if (rangeEntries.isEmpty)
           const EmptyState(
             icon: Icons.receipt_long,
-            title: 'No transactions for this month',
-            subtitle: 'Try another month or add a new transaction.',
+            title: 'No transactions for this period',
+            subtitle: 'Choose another date range or add a transaction.',
           )
         else
-          ...monthEntries.take(40).map(_entryTile),
+          ...rangeEntries.map(_entryTile),
       ],
     );
   }
@@ -2051,6 +2879,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     physics: const AlwaysScrollableScrollPhysics(),
     padding: const EdgeInsets.all(18),
     children: [
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: () => setState(() => tab = 0),
+          icon: const Icon(Icons.arrow_back),
+          label: const Text('Dashboard'),
+        ),
+      ),
       const Text(
         'Monthly budgets',
         style: TextStyle(
@@ -2104,15 +2940,22 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               Expanded(
                 child: Text(
                   '${b['category']}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontWeight: FontWeight.bold),
                 ),
               ),
-              Text(
-                '${cash.format(spent)} / ${cash.format(limit)}',
-                style: TextStyle(
-                  fontSize: 10,
-                  color: over ? red : deepPurple,
-                  fontWeight: FontWeight.w600,
+              Flexible(
+                child: Text(
+                  '${_formatExactCurrency(spent)} / ${_formatExactCurrency(limit)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: over ? red : deepPurple,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
               IconButton(
@@ -2149,8 +2992,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             alignment: Alignment.centerLeft,
             child: Text(
               over
-                  ? 'Over budget by ${cash.format(spent - limit)}'
-                  : '${cash.format(limit - spent)} remaining',
+                  ? 'Over budget by ${_formatExactCurrency(spent - limit)}'
+                  : '${_formatExactCurrency(limit - spent)} remaining',
               style: TextStyle(color: over ? red : green, fontSize: 11),
             ),
           ),
@@ -2181,6 +3024,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     physics: const AlwaysScrollableScrollPhysics(),
     padding: const EdgeInsets.all(18),
     children: [
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: () => setState(() => tab = 0),
+          icon: const Icon(Icons.arrow_back),
+          label: const Text('Dashboard'),
+        ),
+      ),
       const Text(
         'Savings goals',
         style: TextStyle(
@@ -2500,7 +3351,7 @@ class _EntrySheetState extends State<EntrySheet> {
   final formKey = GlobalKey<FormState>();
   late final TextEditingController title, amount;
   String type = 'Expense', category = 'Food', payment = 'Cash';
-  DateTime date = DateTime.now();
+  DateTime date = _calendarDate(DateTime.now());
   bool saving = false;
   final expenseCats = [
     'Food',
@@ -2550,7 +3401,10 @@ class _EntrySheetState extends State<EntrySheet> {
     type = e?['type']?.toString() ?? 'Expense';
     category = e?['category']?.toString() ?? 'Food';
     payment = normalizePayment(e?['payment_method']?.toString());
-    if (e != null) date = DateTime.tryParse('${e['date']}') ?? DateTime.now();
+    if (e != null) {
+      final parsedDate = _parseCalendarDate(e['date']);
+      if (parsedDate != null) date = _calendarDate(parsedDate);
+    }
   }
 
   @override
@@ -2621,6 +3475,7 @@ class _EntrySheetState extends State<EntrySheet> {
                   controller: title,
                   textCapitalization: TextCapitalization.sentences,
                   maxLength: 55,
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   decoration: _decoration(
                     'e.g. Grocery shopping',
                     Icons.edit_note,
@@ -2635,10 +3490,11 @@ class _EntrySheetState extends State<EntrySheet> {
                   keyboardType: const TextInputType.numberWithOptions(
                     decimal: true,
                   ),
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
                   decoration: _decoration('Enter amount', Icons.currency_rupee),
                   validator: (v) {
-                    final n = double.tryParse((v ?? '').trim());
-                    if (n == null || !n.isFinite || n <= 0) {
+                    final n = _parseAmount(v ?? '');
+                    if (n == null || n <= 0) {
                       return 'Enter a valid amount';
                     }
                     if (n > 1000000000) return 'Amount is too large';
@@ -2647,36 +3503,51 @@ class _EntrySheetState extends State<EntrySheet> {
                 ),
                 const SizedBox(height: 12),
                 _label('Category'),
-                DropdownButtonFormField<String>(
-                  initialValue: category,
-                  isExpanded: true,
-                  menuMaxHeight: 280,
-                  borderRadius: BorderRadius.circular(14),
-                  dropdownColor: Colors.white,
-                  icon: const Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    color: green,
+                LayoutBuilder(
+                  builder: (context, constraints) => InputDecorator(
+                    decoration: _dropdownDecoration(
+                      hintText: 'Choose category',
+                      icon: Icons.category,
+                    ),
+                    child: DropdownButton<String>(
+                      value: category,
+                      isExpanded: true,
+                      menuWidth: constraints.maxWidth,
+                      menuMaxHeight: math.min(
+                        216,
+                        MediaQuery.sizeOf(context).height * .30,
+                      ),
+                      itemHeight: 48,
+                      borderRadius: BorderRadius.circular(14),
+                      dropdownColor: Colors.white,
+                      underline: const SizedBox.shrink(),
+                      icon: const Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        color: green,
+                      ),
+                      style: const TextStyle(
+                        color: deepPurple,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                      items: cats
+                          .map(
+                            (v) => DropdownMenuItem(
+                              value: v,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                ),
+                                child: Text(v, overflow: TextOverflow.ellipsis),
+                              ),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setState(() => category = v);
+                      },
+                    ),
                   ),
-                  style: const TextStyle(
-                    color: deepPurple,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  decoration: _dropdownDecoration(
-                    hintText: 'Choose category',
-                    icon: Icons.category,
-                  ),
-                  items: cats
-                      .map(
-                        (v) => DropdownMenuItem(
-                          value: v,
-                          child: Text(v, overflow: TextOverflow.ellipsis),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) setState(() => category = v);
-                  },
                 ),
                 const SizedBox(height: 12),
                 _label('Payment method (record only)'),
@@ -2721,19 +3592,22 @@ class _EntrySheetState extends State<EntrySheet> {
                 ),
                 const SizedBox(height: 12),
                 _label('Date'),
-                TextButton.icon(
-                  onPressed: _pickDate,
-                  icon: const Icon(Icons.calendar_month, color: green),
-                  label: Text(
-                    DateFormat('dd MMM yyyy').format(date),
-                    style: const TextStyle(color: deepPurple),
-                  ),
-                  style: TextButton.styleFrom(
-                    minimumSize: const Size.fromHeight(48),
-                    alignment: Alignment.centerLeft,
-                    backgroundColor: pageBg,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(13),
+                SizedBox(
+                  width: double.infinity,
+                  child: TextButton.icon(
+                    onPressed: _pickDate,
+                    icon: const Icon(Icons.calendar_month, color: green),
+                    label: Text(
+                      DateFormat('dd MMM yyyy').format(date),
+                      style: const TextStyle(color: deepPurple),
+                    ),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size.fromHeight(56),
+                      alignment: Alignment.centerLeft,
+                      backgroundColor: pageBg,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(13),
+                      ),
                     ),
                   ),
                 ),
@@ -2838,31 +3712,63 @@ class _EntrySheetState extends State<EntrySheet> {
   Future<void> _pickDate() async {
     final d = await showDatePicker(
       context: context,
-      initialDate: date,
+      initialDate: _calendarDate(date),
+      currentDate: _calendarDate(DateTime.now()),
       firstDate: DateTime(2000),
       lastDate: DateTime.now().add(const Duration(days: 366)),
+      builder: (context, child) {
+        final theme = Theme.of(context);
+        return Theme(
+          data: theme.copyWith(
+            datePickerTheme: theme.datePickerTheme.copyWith(
+              dayForegroundColor: WidgetStateProperty.resolveWith(
+                (states) =>
+                    states.contains(WidgetState.selected) ? Colors.white : null,
+              ),
+              dayBackgroundColor: WidgetStateProperty.resolveWith(
+                (states) =>
+                    states.contains(WidgetState.selected) ? green : null,
+              ),
+              dayOverlayColor: const WidgetStatePropertyAll(Colors.transparent),
+              todayForegroundColor: const WidgetStatePropertyAll(green),
+              todayBackgroundColor: const WidgetStatePropertyAll(
+                Colors.transparent,
+              ),
+              todayBorder: const BorderSide(color: green),
+            ),
+          ),
+          child: child!,
+        );
+      },
     );
-    if (d != null) setState(() => date = d);
+    if (d != null) setState(() => date = _calendarDate(d));
   }
 
   Future<void> _save() async {
     if (saving) return; // blocks duplicate submissions
     if (!formKey.currentState!.validate()) return;
+    final amountValue = _parseAmount(amount.text);
+    if (amountValue == null) {
+      formKey.currentState!.validate();
+      return;
+    }
     SoundService.instance.play(SoundKind.click);
     setState(() => saving = true);
     try {
       final data = <String, dynamic>{
         'title': title.text.trim(),
-        'amount': double.parse(amount.text.trim()),
+        'amount': amountValue,
         'category': category,
-        'date': date.toIso8601String(),
+        'date': _calendarDate(date).toIso8601String(),
         'type': type,
         'payment_method': payment,
       };
       if (widget.entry == null) {
-        await DBHelper.insertTask(data);
+        data['id'] = await DBHelper.insertTask(data);
       } else {
-        await DBHelper.updateTask(widget.entry!['id'] as int, data);
+        final id = widget.entry!['id'] as int;
+        await DBHelper.updateTask(id, data);
+        data['id'] = id;
       }
       // Only reached when the database write succeeded.
       if (mounted) Navigator.pop(context, data);
@@ -2883,6 +3789,7 @@ class BudgetDialog extends StatefulWidget {
 }
 
 class _BudgetDialogState extends State<BudgetDialog> {
+  final formKey = GlobalKey<FormState>();
   final amount = TextEditingController();
   String category = 'Food';
   final categories = [
@@ -2904,47 +3811,62 @@ class _BudgetDialogState extends State<BudgetDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
     title: const Text('Set monthly budget'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        DropdownButtonFormField<String>(
-          initialValue: category,
-          isExpanded: true,
-          menuMaxHeight: 280,
-          borderRadius: BorderRadius.circular(14),
-          dropdownColor: Colors.white,
-          icon: const Icon(Icons.keyboard_arrow_down_rounded, color: green),
-          style: const TextStyle(
-            color: deepPurple,
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
+    content: Form(
+      key: formKey,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DropdownButtonFormField<String>(
+            initialValue: category,
+            isExpanded: true,
+            menuMaxHeight: math.min(
+              280,
+              MediaQuery.sizeOf(context).height * .4,
+            ),
+            borderRadius: BorderRadius.circular(14),
+            dropdownColor: Colors.white,
+            icon: const Icon(Icons.keyboard_arrow_down_rounded, color: green),
+            style: const TextStyle(
+              color: deepPurple,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+            decoration: _dropdownDecoration(
+              labelText: 'Category',
+              icon: Icons.category,
+            ),
+            items: categories
+                .map(
+                  (v) => DropdownMenuItem(
+                    value: v,
+                    child: Text(v, overflow: TextOverflow.ellipsis),
+                  ),
+                )
+                .toList(),
+            onChanged: (v) {
+              if (v != null) setState(() => category = v);
+            },
           ),
-          decoration: _dropdownDecoration(
-            labelText: 'Category',
-            icon: Icons.category,
+          TextFormField(
+            controller: amount,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            decoration: const InputDecoration(
+              labelText: 'Monthly limit',
+              prefixText: '₹ ',
+            ),
+            validator: (value) {
+              final parsed = _parseAmount(value ?? '');
+              if (parsed == null || parsed <= 0) {
+                return 'Enter a valid amount';
+              }
+              return null;
+            },
           ),
-          items: categories
-              .map(
-                (v) => DropdownMenuItem(
-                  value: v,
-                  child: Text(v, overflow: TextOverflow.ellipsis),
-                ),
-              )
-              .toList(),
-          onChanged: (v) {
-            if (v != null) setState(() => category = v);
-          },
-        ),
-        TextField(
-          controller: amount,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(
-            labelText: 'Monthly limit',
-            prefixText: '₹ ',
-          ),
-        ),
-      ],
+        ],
+      ),
     ),
     actions: [
       TextButton(
@@ -2953,10 +3875,10 @@ class _BudgetDialogState extends State<BudgetDialog> {
       ),
       FilledButton(
         onPressed: () {
-          final n = double.tryParse(amount.text);
-          if (n != null && n > 0) {
-            Navigator.pop(context, {'category': category, 'amount': n});
-          }
+          if (!formKey.currentState!.validate()) return;
+          final parsed = _parseAmount(amount.text);
+          if (parsed == null) return;
+          Navigator.pop(context, {'category': category, 'amount': parsed});
         },
         child: const Text('Save'),
       ),
@@ -3080,7 +4002,7 @@ class EmptyState extends StatelessWidget {
 }
 
 String dateLabel(dynamic v) {
-  final d = DateTime.tryParse('$v');
+  final d = _parseCalendarDate(v);
   return d == null ? '$v' : DateFormat('dd MMM yy').format(d);
 }
 
