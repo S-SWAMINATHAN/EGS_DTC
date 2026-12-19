@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import 'db_helper.dart';
+import 'widgets/app_select.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({
@@ -116,14 +117,13 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   void _message(String message, {bool error = false}) {
+    final colors = Theme.of(context).colorScheme;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
           content: Text(message),
-          backgroundColor: error
-              ? Colors.red.shade700
-              : const Color(0xFF102C35),
+          backgroundColor: error ? colors.error : colors.inverseSurface,
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -175,7 +175,7 @@ class _ProfilePageState extends State<ProfilePage> {
   InputDecoration _inputDecoration(String label, IconData icon) =>
       InputDecoration(
         labelText: label,
-        prefixIcon: Icon(icon, color: const Color(0xFF16A085)),
+        prefixIcon: Icon(icon, color: Theme.of(context).colorScheme.primary),
         filled: true,
         fillColor: Theme.of(context).colorScheme.surface,
         border: OutlineInputBorder(
@@ -218,6 +218,7 @@ class _ProfilePageState extends State<ProfilePage> {
   );
 
   Widget _content() {
+    final colors = Theme.of(context).colorScheme;
     final bytes = _imageBytes();
     final createdAt = DateTime.tryParse('${_profile!['created_at']}');
     return ListView(
@@ -232,15 +233,18 @@ class _ProfilePageState extends State<ProfilePage> {
             color: Theme.of(context).colorScheme.onSurface,
           ),
         ),
-        const Text(
+        Text(
           'Account details and app preferences',
-          style: TextStyle(color: Colors.grey, fontSize: 12),
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            fontSize: 12,
+          ),
         ),
         const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(
-            color: const Color(0xFF102C35),
+            color: colors.primaryContainer,
             borderRadius: BorderRadius.circular(22),
           ),
           child: Row(
@@ -249,14 +253,10 @@ class _ProfilePageState extends State<ProfilePage> {
                 children: [
                   CircleAvatar(
                     radius: 34,
-                    backgroundColor: const Color(0xFF16A085),
+                    backgroundColor: colors.primary,
                     backgroundImage: bytes == null ? null : MemoryImage(bytes),
                     child: bytes == null
-                        ? const Icon(
-                            Icons.person,
-                            color: Colors.white,
-                            size: 36,
-                          )
+                        ? Icon(Icons.person, color: colors.onPrimary, size: 36)
                         : null,
                   ),
                   if (_editing)
@@ -266,13 +266,13 @@ class _ProfilePageState extends State<ProfilePage> {
                       child: InkWell(
                         onTap: _choosePhoto,
                         borderRadius: BorderRadius.circular(18),
-                        child: const CircleAvatar(
+                        child: CircleAvatar(
                           radius: 13,
-                          backgroundColor: Color(0xFFE9B96E),
+                          backgroundColor: colors.secondaryContainer,
                           child: Icon(
                             Icons.edit,
                             size: 14,
-                            color: Colors.white,
+                            color: colors.onSecondaryContainer,
                           ),
                         ),
                       ),
@@ -288,8 +288,8 @@ class _ProfilePageState extends State<ProfilePage> {
                       _name!.text,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
+                      style: TextStyle(
+                        color: colors.onPrimaryContainer,
                         fontWeight: FontWeight.bold,
                         fontSize: 18,
                       ),
@@ -299,8 +299,8 @@ class _ProfilePageState extends State<ProfilePage> {
                       _email!.text,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white70,
+                      style: TextStyle(
+                        color: colors.onPrimaryContainer.withValues(alpha: .78),
                         fontSize: 12,
                       ),
                     ),
@@ -325,7 +325,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 }),
                 icon: Icon(
                   _editing ? Icons.close : Icons.edit_outlined,
-                  color: Colors.white,
+                  color: colors.onPrimaryContainer,
                 ),
               ),
             ],
@@ -389,54 +389,71 @@ class _ProfilePageState extends State<ProfilePage> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.currency_exchange, color: Color(0xFF16A085)),
+                  Icon(
+                    Icons.currency_exchange,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
                   const SizedBox(width: 12),
                   const Expanded(child: Text('Currency')),
-                  DropdownButton<String>(
-                    value:
-                        const ['INR', 'USD', 'EUR', 'GBP'].contains(_currency)
-                        ? _currency
-                        : 'INR',
-                    items: const [
-                      DropdownMenuItem(value: 'INR', child: Text('INR ₹')),
-                      DropdownMenuItem(value: 'USD', child: Text('USD \$')),
-                      DropdownMenuItem(value: 'EUR', child: Text('EUR €')),
-                      DropdownMenuItem(value: 'GBP', child: Text('GBP £')),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) {
-                        setState(() {
-                          _currency = value;
-                          _dirty = true;
-                        });
-                      }
-                    },
+                  Flexible(
+                    child: AppSelect<String>(
+                      value:
+                          const ['INR', 'USD', 'EUR', 'GBP'].contains(_currency)
+                          ? _currency
+                          : 'INR',
+                      menuMaxHeight: 220,
+                      items: const [
+                        DropdownMenuItem(value: 'INR', child: Text('INR ₹')),
+                        DropdownMenuItem(value: 'USD', child: Text('USD \$')),
+                        DropdownMenuItem(value: 'EUR', child: Text('EUR €')),
+                        DropdownMenuItem(value: 'GBP', child: Text('GBP £')),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setState(() {
+                            _currency = value;
+                            _dirty = true;
+                          });
+                        }
+                      },
+                      decoration: const InputDecoration(
+                        border: InputBorder.none,
+                        isDense: true,
+                      ),
+                    ),
                   ),
                 ],
               ),
               const Divider(height: 18),
               Row(
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.dark_mode_outlined,
-                    color: Color(0xFF16A085),
+                    color: Theme.of(context).colorScheme.primary,
                   ),
                   const SizedBox(width: 12),
                   const Expanded(child: Text('Theme')),
-                  DropdownButton<String>(
-                    value: _theme == 'Dark' ? 'Dark' : 'Light',
-                    items: const [
-                      DropdownMenuItem(value: 'Light', child: Text('Light')),
-                      DropdownMenuItem(value: 'Dark', child: Text('Dark')),
-                    ],
-                    onChanged: (value) {
-                      if (value != null) {
-                        setState(() {
-                          _theme = value;
-                          _dirty = true;
-                        });
-                      }
-                    },
+                  Flexible(
+                    child: AppSelect<String>(
+                      value: _theme == 'Dark' ? 'Dark' : 'Light',
+                      menuMaxHeight: 180,
+                      items: const [
+                        DropdownMenuItem(value: 'Light', child: Text('Light')),
+                        DropdownMenuItem(value: 'Dark', child: Text('Dark')),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setState(() {
+                            _theme = value;
+                            _dirty = true;
+                          });
+                        }
+                      },
+                      decoration: const InputDecoration(
+                        border: InputBorder.none,
+                        isDense: true,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -446,7 +463,7 @@ class _ProfilePageState extends State<ProfilePage> {
                 title: const Text('Notifications'),
                 subtitle: const Text('Save your notification preference'),
                 value: _notifications,
-                activeTrackColor: const Color(0xFF16A085),
+                activeTrackColor: Theme.of(context).colorScheme.primary,
                 onChanged: (value) => setState(() {
                   _notifications = value;
                   _dirty = true;
@@ -472,7 +489,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   : const Icon(Icons.save_outlined),
               label: const Text('Save changes'),
               style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFF16A085),
+                backgroundColor: Theme.of(context).colorScheme.primary,
                 padding: const EdgeInsets.all(14),
               ),
             ),
@@ -489,9 +506,9 @@ class _ProfilePageState extends State<ProfilePage> {
               const Divider(height: 20),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: const Icon(
+                leading: Icon(
                   Icons.privacy_tip_outlined,
-                  color: Color(0xFF16A085),
+                  color: Theme.of(context).colorScheme.primary,
                 ),
                 title: const Text('Privacy policy'),
                 subtitle: const Text('How ExpenseFlow stores your information'),
@@ -502,7 +519,7 @@ class _ProfilePageState extends State<ProfilePage> {
                     title: const Text('Privacy policy'),
                     content: const Text(
                       'ExpenseFlow stores your account, profile settings, '
-                      'transactions, and rewards locally on this device. '
+                      'transactions locally on this device. '
                       'Financial information is not sent to an online service. '
                       'Reports leave the device only when you choose to share them.',
                     ),
@@ -523,7 +540,7 @@ class _ProfilePageState extends State<ProfilePage> {
           icon: const Icon(Icons.logout),
           label: const Text('Log out'),
           style: OutlinedButton.styleFrom(
-            foregroundColor: Colors.red.shade700,
+            foregroundColor: Theme.of(context).colorScheme.error,
             padding: const EdgeInsets.all(13),
           ),
         ),
@@ -533,10 +550,15 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Widget _infoRow(IconData icon, String label, String value) => Row(
     children: [
-      Icon(icon, color: const Color(0xFF16A085), size: 21),
+      Icon(icon, color: Theme.of(context).colorScheme.primary, size: 21),
       const SizedBox(width: 12),
       Expanded(
-        child: Text(label, style: const TextStyle(color: Colors.grey)),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
       ),
       Flexible(
         child: Text(

@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
-import 'reward_popup.dart' show CoinIcon;
 import 'sound_service.dart';
 
 /// success = green tick (edits), income = piggy bank, expense = wallet.
@@ -14,7 +14,6 @@ enum AnimKind { success, income, expense }
 const _green = Color(0xFF159B72);
 const _expenseColor = Color(0xFFE95768);
 const _ink = Color(0xFF102C35);
-const _goldText = Color(0xFFB77900);
 
 String _fmt(double v) => NumberFormat.currency(
   locale: 'en_IN',
@@ -31,50 +30,217 @@ Future<void> showTransactionFeedback(
   BuildContext context, {
   required AnimKind kind,
   required double amount,
-  int? coinsEarned,
-  int? balance,
+  GlobalKey? startKey,
+  GlobalKey? targetKey,
+  Offset? startPoint,
 }) {
-  HapticFeedback.mediumImpact();
-  return showGeneralDialog<void>(
-    context: context,
-    barrierDismissible: true,
-    barrierLabel: 'Dismiss',
-    barrierColor: Colors.black54,
-    transitionDuration: const Duration(milliseconds: 300),
-    pageBuilder: (_, _, _) => _FeedbackDialog(
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  if (kind != AnimKind.success) {
+    messenger
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            kind == AnimKind.income ? 'Income saved' : 'Expense saved',
+          ),
+          duration: const Duration(seconds: 3),
+        ),
+      );
+  }
+  final reduce = MediaQuery.disableAnimationsOf(context);
+  if (reduce) return Future<void>.value();
+  if (SoundService.instance.enabled) {
+    HapticFeedback.lightImpact();
+    SoundService.instance.play(
+      kind == AnimKind.income
+          ? SoundKind.coin
+          : kind == AnimKind.expense
+          ? SoundKind.cash
+          : SoundKind.success,
+    );
+  }
+  final overlay = Overlay.of(context, rootOverlay: true);
+  Offset? point(GlobalKey? key) {
+    final render = key?.currentContext?.findRenderObject();
+    if (render is RenderBox && render.hasSize) {
+      return render.localToGlobal(render.size.center(Offset.zero));
+    }
+    return null;
+  }
+
+  final done = Completer<void>();
+  late final OverlayEntry entry;
+  entry = OverlayEntry(
+    builder: (_) => _QuickSaveOverlay(
       kind: kind,
-      amount: amount,
-      coinsEarned: coinsEarned,
-      balance: balance,
+      start: startPoint ?? point(startKey),
+      end: point(targetKey),
+      onComplete: () {
+        if (entry.mounted) entry.remove();
+        if (!done.isCompleted) done.complete();
+      },
     ),
-    transitionBuilder: (_, anim, _, child) => FadeTransition(
-      opacity: CurvedAnimation(parent: anim, curve: Curves.easeOut),
-      child: ScaleTransition(
-        scale: Tween(
-          begin: .92,
-          end: 1.0,
-        ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutBack)),
-        child: child,
+  );
+  overlay.insert(entry);
+  return done.future;
+}
+
+class _QuickSaveOverlay extends StatefulWidget {
+  const _QuickSaveOverlay({
+    required this.kind,
+    required this.start,
+    required this.end,
+    required this.onComplete,
+  });
+  final AnimKind kind;
+  final Offset? start, end;
+  final VoidCallback onComplete;
+  @override
+  State<_QuickSaveOverlay> createState() => _QuickSaveOverlayState();
+}
+
+class _QuickSaveOverlayState extends State<_QuickSaveOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 3),
+  );
+  @override
+  void initState() {
+    super.initState();
+    _controller.forward().whenComplete(widget.onComplete);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Positioned.fill(
+    child: IgnorePointer(
+      child: RepaintBoundary(
+        child: AnimatedBuilder(
+          animation: _controller,
+          builder: (context, _) {
+            final t = _controller.value;
+            final size = MediaQuery.sizeOf(context);
+            final start =
+                widget.start ?? Offset(size.width / 2, size.height - 70);
+            final end = widget.end ?? Offset(size.width / 2, size.height * .18);
+            final center = Offset.lerp(start, end, t)!;
+            final fade = 1 - ((_controller.value - .9) / .1).clamp(0.0, 1.0);
+            return Stack(
+              children: [
+                Positioned(
+                  left: center.dx - 42,
+                  top: center.dy - 42,
+                  width: 84,
+                  height: 84,
+                  child: Opacity(
+                    opacity: fade,
+                    child: Transform.scale(
+                      scale: .7 + .3 * math.sin(math.pi * t),
+                      child: CustomPaint(
+                        painter: widget.kind == AnimKind.income
+                            ? WalletPainter(t)
+                            : widget.kind == AnimKind.expense
+                            ? PiggyPainter(t)
+                            : TickPainter(t),
+                      ),
+                    ),
+                  ),
+                ),
+                CustomPaint(
+                  size: size,
+                  painter: _FlightPainter(t, widget.kind, start, end),
+                ),
+              ],
+            );
+          },
+        ),
       ),
     ),
   );
 }
 
-class _FeedbackDialog extends StatefulWidget {
+class _FlightPainter extends CustomPainter {
+  const _FlightPainter(this.t, this.kind, this.start, this.end);
+  final double t;
   final AnimKind kind;
-  final double amount;
-  final int? coinsEarned, balance;
-  const _FeedbackDialog({
-    required this.kind,
-    required this.amount,
-    this.coinsEarned,
-    this.balance,
-  });
+  final Offset start, end;
   @override
-  State<_FeedbackDialog> createState() => _FeedbackDialogState();
+  void paint(Canvas canvas, Size size) {
+    final count = kind == AnimKind.success
+        ? 0
+        : kind == AnimKind.income
+        ? 5
+        : 4;
+    for (var i = 0; i < count; i++) {
+      final local = ((t - i * .075) / .72).clamp(0.0, 1.0);
+      if (local >= 1) continue;
+      final p = Curves.easeOutCubic.transform(local);
+      final dx =
+          start.dx +
+          (end.dx - start.dx) * p +
+          math.sin(p * math.pi) * (i.isEven ? 42 : -42);
+      final dy =
+          start.dy + (end.dy - start.dy) * p - math.sin(p * math.pi) * 55;
+      canvas.save();
+      canvas.translate(dx, dy);
+      canvas.rotate((i - 2) * p * .18);
+      canvas.scale(1 - .25 * p);
+      if (kind == AnimKind.expense) {
+        canvas.drawCircle(
+          Offset.zero,
+          8,
+          Paint()..color = const Color(0xFFE9B96E),
+        );
+        canvas.drawCircle(
+          Offset.zero,
+          5,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1
+            ..color = const Color(0xFF9A6A20),
+        );
+      } else {
+        final rect = Rect.fromCenter(
+          center: Offset.zero,
+          width: 26,
+          height: 15,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, const Radius.circular(3)),
+          Paint()..color = const Color(0xFF16A085).withValues(alpha: 1 - p),
+        );
+        final tp = TextPainter(
+          text: const TextSpan(
+            text: '₹',
+            style: TextStyle(color: Colors.white, fontSize: 9),
+          ),
+          textDirection: ui.TextDirection.ltr,
+        )..layout();
+        tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
+      }
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _FlightPainter old) => old.t != t;
 }
 
-class _FeedbackDialogState extends State<_FeedbackDialog>
+class FeedbackDialog extends StatefulWidget {
+  final AnimKind kind;
+  final double amount;
+  const FeedbackDialog({super.key, required this.kind, required this.amount});
+  @override
+  State<FeedbackDialog> createState() => _FeedbackDialogState();
+}
+
+class _FeedbackDialogState extends State<FeedbackDialog>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
     vsync: this,
@@ -95,7 +261,7 @@ class _FeedbackDialogState extends State<_FeedbackDialog>
       _c.forward();
     }
     _playSounds();
-    _close = Timer(Duration(milliseconds: reduce ? 2600 : 4000), () {
+    _close = Timer(const Duration(seconds: 2), () {
       if (mounted) Navigator.of(context).maybePop();
     });
   }
@@ -253,45 +419,6 @@ class _FeedbackDialogState extends State<_FeedbackDialog>
                             ),
                           ),
                         ),
-                        if (widget.coinsEarned != null) ...[
-                          const SizedBox(height: 12),
-                          Opacity(
-                            opacity: _iv(t, .5, .75, Curves.easeOut),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 14,
-                                vertical: 9,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFFF6DC),
-                                borderRadius: BorderRadius.circular(14),
-                              ),
-                              child: Row(
-                                children: [
-                                  const CoinIcon(size: 22),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      '+${widget.coinsEarned} coins earned',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: _goldText,
-                                      ),
-                                    ),
-                                  ),
-                                  Text(
-                                    'Balance ${widget.balance ?? 0}',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      color: _ink,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
                         const SizedBox(height: 14),
                         SizedBox(
                           width: double.infinity,
@@ -422,11 +549,7 @@ class MiniTickPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width;
-    canvas.drawCircle(
-      Offset(s / 2, s / 2),
-      s / 2 * p,
-      Paint()..color = _green,
-    );
+    canvas.drawCircle(Offset(s / 2, s / 2), s / 2 * p, Paint()..color = _green);
     if (p < .5) return;
     final path = Path()
       ..moveTo(s * .28, s * .52)

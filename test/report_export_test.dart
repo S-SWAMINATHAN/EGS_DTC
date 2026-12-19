@@ -38,6 +38,23 @@ void main() {
     expect(pdf.length, greaterThan(1000));
   });
 
+  test(
+    'PDF summary handles large amounts without horizontal overflow',
+    () async {
+      final pdf = await ReportExporter.createPdf(
+        transactions: [
+          {...transactions.first, 'amount': 9876543210.5},
+          {...transactions.last, 'amount': 8765432109.5},
+        ],
+        start: start,
+        end: end,
+        currencySymbol: '₹',
+      );
+
+      expect(utf8.decode(pdf.take(4).toList()), '%PDF');
+    },
+  );
+
   test('Excel export contains real transactions and all three worksheets', () {
     final bytes = ReportExporter.createExcel(
       transactions: transactions,

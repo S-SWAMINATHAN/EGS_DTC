@@ -7,15 +7,17 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:printing/printing.dart';
 
-import 'coin_store.dart';
 import 'db_helper.dart';
 import 'db_init.dart';
 import 'profile_page.dart';
-import 'reward_popup.dart';
 import 'report_export.dart';
-import 'rewards_page.dart';
 import 'sound_service.dart';
 import 'transaction_animations.dart';
+import 'transaction_totals.dart';
+import 'widgets/app_select.dart';
+import 'widgets/finance_theme.dart';
+import 'widgets/segmented_toggle.dart';
+import 'widgets/rolling_number.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,15 +31,37 @@ const pageBg = Color(0xFFF5F1E8);
 const green = Color(0xFF16A085);
 const red = Color(0xFFC2182B);
 const orange = Color(0xFFE9B96E);
-const goldText = Color(0xFF9A6A20);
-const chartColors = [
-  green,
-  Color(0xFFE9B96E),
-  red,
-  Color(0xFF3996D8),
-  Color(0xFF75B09C),
-  Color(0xFFB56B5B),
+const expenseCategories = [
+  'Food',
+  'Shopping',
+  'Travel',
+  'Health',
+  'Education',
+  'Bills',
+  'Entertainment',
+  'Rent',
+  'Other',
 ];
+const incomeCategories = [
+  'Salary',
+  'Freelance',
+  'Business',
+  'Investment',
+  'Gift',
+  'Other',
+];
+
+List<String> transactionCategoryOptions(
+  Iterable<Map<String, dynamic>> entries,
+) {
+  final categories = <String>{
+    ...expenseCategories,
+    ...incomeCategories,
+    ...entries.map((entry) => '${entry['category']}'),
+  }.toList()..sort();
+  return ['All', ...categories.where((category) => category != 'All')];
+}
+
 NumberFormat cash = NumberFormat.currency(
   locale: 'en_IN',
   symbol: '₹',
@@ -66,12 +90,7 @@ DateTime _calendarDate(DateTime date) =>
     DateTime(date.year, date.month, date.day);
 
 DateTime? _parseCalendarDate(Object? value) {
-  final raw = value?.toString() ?? '';
-  final datePart = raw.length >= 10
-      ? DateTime.tryParse(raw.substring(0, 10))
-      : null;
-  final parsed = datePart ?? DateTime.tryParse(raw);
-  return parsed == null ? null : _calendarDate(parsed);
+  return TransactionTotals.calendarDate(value);
 }
 
 double? _parseAmount(String value) {
@@ -90,16 +109,84 @@ String _formatExactCurrency(double amount) {
   ).format(amount);
 }
 
-InputDecoration _dropdownDecoration({
+Future<void> _showActionSheet(
+  BuildContext context,
+  List<(String, IconData, VoidCallback)> actions,
+) async {
+  final action = await showModalBottomSheet<VoidCallback>(
+    context: context,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (sheetContext) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final item in actions)
+          ListTile(
+            leading: Icon(item.$2),
+            title: Text(item.$1),
+            onTap: () => Navigator.pop(sheetContext, item.$3),
+          ),
+      ],
+    ),
+  );
+  action?.call();
+}
+
+Color _primaryTextColor(BuildContext context) =>
+    Theme.of(context).colorScheme.onSurface;
+
+Color _mutedTextColor(BuildContext context) =>
+    Theme.of(context).colorScheme.onSurfaceVariant;
+
+Color _incomeColor(BuildContext context) =>
+    Theme.of(context).extension<FinanceColors>()?.income ??
+    (Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFF49C7A7)
+        : green);
+
+Color _expenseColor(BuildContext context) =>
+    Theme.of(context).extension<FinanceColors>()?.expense ??
+    (Theme.of(context).brightness == Brightness.dark
+        ? const Color(0xFFFF6B78)
+        : red);
+
+Color _warningColor(BuildContext context) =>
+    Theme.of(context).extension<FinanceColors>()?.warning ?? orange;
+
+Color _progressTrackColor(BuildContext context) =>
+    Theme.of(context).colorScheme.surfaceContainerHighest;
+
+List<Color> _chartColors(BuildContext context) => [
+  _incomeColor(context),
+  _warningColor(context),
+  _expenseColor(context),
+  const Color(0xFF3996D8),
+  const Color(0xFF75B09C),
+  const Color(0xFFB56B5B),
+];
+
+Color _fieldFillColor(
+  BuildContext context, {
+  Color lightColor = Colors.white,
+}) => Theme.of(context).brightness == Brightness.dark
+    ? Theme.of(context).colorScheme.surface
+    : lightColor;
+
+Color _cardSurfaceColor(BuildContext context) => _fieldFillColor(context);
+
+InputDecoration _dropdownDecoration(
+  BuildContext context, {
   String? labelText,
   String? hintText,
   IconData? icon,
 }) => InputDecoration(
   labelText: labelText,
   hintText: hintText,
-  prefixIcon: icon == null ? null : Icon(icon, color: green, size: 19),
+  prefixIcon: icon == null
+      ? null
+      : Icon(icon, color: Theme.of(context).colorScheme.primary, size: 19),
   filled: true,
-  fillColor: Colors.white,
+  fillColor: _fieldFillColor(context),
   contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
   border: OutlineInputBorder(
     borderRadius: BorderRadius.circular(14),
@@ -115,34 +202,62 @@ InputDecoration _dropdownDecoration({
   ),
 );
 
-InputDecoration _authInputDecoration(String label, IconData icon) =>
-    InputDecoration(
-      labelText: label,
-      prefixIcon: Icon(icon, color: green, size: 19),
-      filled: true,
-      fillColor: pageBg,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide.none,
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide.none,
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: BorderSide.none,
-      ),
-      errorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: red),
-      ),
-      focusedErrorBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
-        borderSide: const BorderSide(color: red),
-      ),
-    );
+Widget _matchedDropdownField<T>({
+  required BuildContext context,
+  required T? value,
+  required List<DropdownMenuItem<T>> items,
+  required ValueChanged<T?> onChanged,
+  required InputDecoration decoration,
+  TextStyle? style,
+  double? menuMaxHeight,
+  double? height,
+}) => AppSelect<T>(
+  value: value,
+  items: items,
+  onChanged: onChanged,
+  decoration: decoration,
+  style: style ?? TextStyle(color: _primaryTextColor(context)),
+  menuMaxHeight: menuMaxHeight,
+  height: height,
+);
+
+InputDecoration _authInputDecoration(
+  BuildContext context,
+  String label,
+  IconData icon,
+) => InputDecoration(
+  labelText: label,
+  prefixIcon: Icon(
+    icon,
+    color: Theme.of(context).colorScheme.primary,
+    size: 19,
+  ),
+  filled: true,
+  fillColor: Theme.of(context).brightness == Brightness.dark
+      ? Theme.of(context).scaffoldBackgroundColor
+      : pageBg,
+  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+  border: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(14),
+    borderSide: BorderSide.none,
+  ),
+  enabledBorder: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(14),
+    borderSide: BorderSide.none,
+  ),
+  focusedBorder: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(14),
+    borderSide: BorderSide.none,
+  ),
+  errorBorder: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(14),
+    borderSide: BorderSide(color: Theme.of(context).colorScheme.error),
+  ),
+  focusedErrorBorder: OutlineInputBorder(
+    borderRadius: BorderRadius.circular(14),
+    borderSide: BorderSide(color: Theme.of(context).colorScheme.error),
+  ),
+);
 
 class ExpenseFlowApp extends StatelessWidget {
   const ExpenseFlowApp({super.key});
@@ -155,6 +270,13 @@ class ExpenseFlowApp extends StatelessWidget {
       themeMode: mode,
       theme: ThemeData(
         useMaterial3: true,
+        extensions: const [
+          FinanceColors(
+            income: green,
+            expense: red,
+            warning: Color(0xFFE9B96E),
+          ),
+        ],
         scaffoldBackgroundColor: pageBg,
         colorScheme: ColorScheme.fromSeed(
           seedColor: green,
@@ -181,12 +303,28 @@ class ExpenseFlowApp extends StatelessWidget {
             ),
           ),
         ),
+        iconButtonTheme: IconButtonThemeData(
+          style: ButtonStyle(
+            animationDuration: const Duration(milliseconds: 180),
+            shape: WidgetStatePropertyAll(
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+            ),
+            overlayColor: WidgetStatePropertyAll(green.withValues(alpha: .12)),
+          ),
+        ),
         pageTransitionsTheme: const PageTransitionsTheme(
           builders: {TargetPlatform.android: ZoomPageTransitionsBuilder()},
         ),
       ),
       darkTheme: ThemeData(
         useMaterial3: true,
+        extensions: const [
+          FinanceColors(
+            income: Color(0xFF49C7A7),
+            expense: Color(0xFFFF6B78),
+            warning: Color(0xFFE9B96E),
+          ),
+        ],
         brightness: Brightness.dark,
         scaffoldBackgroundColor: const Color(0xFF142125),
         colorScheme: ColorScheme.fromSeed(
@@ -200,6 +338,32 @@ class ExpenseFlowApp extends StatelessWidget {
           backgroundColor: Color(0xFF142125),
           foregroundColor: Colors.white,
           elevation: 0,
+        ),
+        navigationBarTheme: NavigationBarThemeData(
+          backgroundColor: const Color(0xFF1E3035),
+          indicatorColor: const Color(0xFF49C7A7).withValues(alpha: .16),
+          labelTextStyle: WidgetStateProperty.resolveWith(
+            (states) => TextStyle(
+              color: states.contains(WidgetState.selected)
+                  ? const Color(0xFF49C7A7)
+                  : Colors.white70,
+              fontSize: 11,
+              fontWeight: states.contains(WidgetState.selected)
+                  ? FontWeight.w700
+                  : FontWeight.w500,
+            ),
+          ),
+        ),
+        iconButtonTheme: IconButtonThemeData(
+          style: ButtonStyle(
+            animationDuration: const Duration(milliseconds: 180),
+            shape: WidgetStatePropertyAll(
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+            ),
+            overlayColor: WidgetStatePropertyAll(
+              const Color(0xFF49C7A7).withValues(alpha: .18),
+            ),
+          ),
         ),
       ),
       home: const AuthGate(),
@@ -238,9 +402,13 @@ class _AuthGateState extends State<AuthGate> {
   @override
   Widget build(BuildContext context) {
     if (loading) {
-      return const Scaffold(
-        backgroundColor: deepPurple,
-        body: Center(child: CircularProgressIndicator(color: green)),
+      return Scaffold(
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        body: Center(
+          child: CircularProgressIndicator(
+            color: Theme.of(context).colorScheme.primary,
+          ),
+        ),
       );
     }
     return DBHelper.currentUser == null
@@ -296,7 +464,7 @@ class _AuthScreenState extends State<AuthScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(e.toString().replaceFirst('Exception: ', '')),
-          backgroundColor: red,
+          backgroundColor: Theme.of(context).colorScheme.error,
         ),
       );
     } finally {
@@ -307,7 +475,7 @@ class _AuthScreenState extends State<AuthScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: pageBg,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -317,17 +485,17 @@ class _AuthScreenState extends State<AuthScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Icon(
+                  Icon(
                     Icons.account_balance_wallet_rounded,
-                    color: green,
+                    color: Theme.of(context).colorScheme.primary,
                     size: 42,
                   ),
                   const SizedBox(height: 10),
-                  const Text(
+                  Text(
                     'ExpenseFlow',
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      color: deepPurple,
+                      color: _primaryTextColor(context),
                       fontSize: 28,
                       fontWeight: FontWeight.w800,
                     ),
@@ -338,13 +506,13 @@ class _AuthScreenState extends State<AuthScreen> {
                         ? 'Welcome back. Your finances, at a glance.'
                         : 'Create an account to organize your finances.',
                     textAlign: TextAlign.center,
-                    style: const TextStyle(color: Color(0xFF65777A)),
+                    style: TextStyle(color: _mutedTextColor(context)),
                   ),
                   const SizedBox(height: 24),
                   Container(
                     padding: const EdgeInsets.all(22),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: _cardSurfaceColor(context),
                       borderRadius: BorderRadius.circular(22),
                       boxShadow: [
                         BoxShadow(
@@ -357,13 +525,14 @@ class _AuthScreenState extends State<AuthScreen> {
                     child: AutofillGroup(
                       child: Form(
                         key: formKey,
+                        autovalidateMode: AutovalidateMode.onUserInteraction,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             Text(
                               isLogin ? 'Sign in' : 'Create your account',
-                              style: const TextStyle(
-                                color: deepPurple,
+                              style: TextStyle(
+                                color: _primaryTextColor(context),
                                 fontSize: 21,
                                 fontWeight: FontWeight.w700,
                               ),
@@ -373,8 +542,8 @@ class _AuthScreenState extends State<AuthScreen> {
                               isLogin
                                   ? 'Enter your details to continue.'
                                   : 'Use a valid email and a secure password.',
-                              style: const TextStyle(
-                                color: Color(0xFF65777A),
+                              style: TextStyle(
+                                color: _mutedTextColor(context),
                                 fontSize: 12,
                               ),
                             ),
@@ -386,6 +555,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                 textInputAction: TextInputAction.next,
                                 autofillHints: const [AutofillHints.name],
                                 decoration: _authInputDecoration(
+                                  context,
                                   'Full name',
                                   Icons.person,
                                 ),
@@ -406,6 +576,7 @@ class _AuthScreenState extends State<AuthScreen> {
                               textInputAction: TextInputAction.next,
                               autofillHints: const [AutofillHints.email],
                               decoration: _authInputDecoration(
+                                context,
                                 'Email address',
                                 Icons.email,
                               ),
@@ -436,6 +607,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                   : null,
                               decoration:
                                   _authInputDecoration(
+                                    context,
                                     'Password',
                                     Icons.lock,
                                   ).copyWith(
@@ -445,11 +617,30 @@ class _AuthScreenState extends State<AuthScreen> {
                                           : 'Hide password',
                                       onPressed: () =>
                                           setState(() => obscure = !obscure),
-                                      color: deepPurple,
-                                      icon: Icon(
-                                        obscure
-                                            ? Icons.visibility
-                                            : Icons.visibility_off,
+                                      color: _primaryTextColor(context),
+                                      icon: AnimatedSwitcher(
+                                        duration: const Duration(
+                                          milliseconds: 220,
+                                        ),
+                                        switchInCurve: Curves.easeOutBack,
+                                        switchOutCurve: Curves.easeIn,
+                                        transitionBuilder: (child, animation) =>
+                                            ScaleTransition(
+                                              scale: animation,
+                                              child: RotationTransition(
+                                                turns: Tween<double>(
+                                                  begin: -.08,
+                                                  end: 0,
+                                                ).animate(animation),
+                                                child: child,
+                                              ),
+                                            ),
+                                        child: Icon(
+                                          obscure
+                                              ? Icons.visibility_rounded
+                                              : Icons.visibility_off_rounded,
+                                          key: ValueKey(obscure),
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -472,6 +663,7 @@ class _AuthScreenState extends State<AuthScreen> {
                                 onFieldSubmitted: (_) => submit(),
                                 decoration:
                                     _authInputDecoration(
+                                      context,
                                       'Confirm password',
                                       Icons.lock,
                                     ).copyWith(
@@ -481,11 +673,31 @@ class _AuthScreenState extends State<AuthScreen> {
                                             : 'Hide password',
                                         onPressed: () =>
                                             setState(() => obscure = !obscure),
-                                        color: deepPurple,
-                                        icon: Icon(
-                                          obscure
-                                              ? Icons.visibility
-                                              : Icons.visibility_off,
+                                        color: _primaryTextColor(context),
+                                        icon: AnimatedSwitcher(
+                                          duration: const Duration(
+                                            milliseconds: 220,
+                                          ),
+                                          switchInCurve: Curves.easeOutBack,
+                                          switchOutCurve: Curves.easeIn,
+                                          transitionBuilder:
+                                              (child, animation) =>
+                                                  ScaleTransition(
+                                                    scale: animation,
+                                                    child: RotationTransition(
+                                                      turns: Tween<double>(
+                                                        begin: -.08,
+                                                        end: 0,
+                                                      ).animate(animation),
+                                                      child: child,
+                                                    ),
+                                                  ),
+                                          child: Icon(
+                                            obscure
+                                                ? Icons.visibility_rounded
+                                                : Icons.visibility_off_rounded,
+                                            key: ValueKey(obscure),
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -500,10 +712,10 @@ class _AuthScreenState extends State<AuthScreen> {
                                 },
                               ),
                               const SizedBox(height: 8),
-                              const Text(
+                              Text(
                                 'Password must be at least 6 characters.',
                                 style: TextStyle(
-                                  color: Color(0xFF65777A),
+                                  color: _mutedTextColor(context),
                                   fontSize: 11,
                                 ),
                               ),
@@ -514,7 +726,9 @@ class _AuthScreenState extends State<AuthScreen> {
                               child: FilledButton(
                                 onPressed: busy ? null : submit,
                                 style: FilledButton.styleFrom(
-                                  backgroundColor: green,
+                                  backgroundColor: Theme.of(context)
+                                      .colorScheme
+                                      .primary,
                                   foregroundColor: Colors.white,
                                   shape: RoundedRectangleBorder(
                                     borderRadius: BorderRadius.circular(14),
@@ -549,8 +763,8 @@ class _AuthScreenState extends State<AuthScreen> {
                                 isLogin
                                     ? 'New here? Create an account'
                                     : 'Already have an account? Sign in',
-                                style: const TextStyle(
-                                  color: deepPurple,
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.primary,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -577,6 +791,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
+  final GlobalKey _balanceTargetKey = GlobalKey();
   List<Map<String, dynamic>> entries = [], budgets = [], goals = [];
   List<Map<String, dynamic>> reportBudgets = [];
   bool loading = true, failed = false;
@@ -599,8 +814,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   @override
   void initState() {
     super.initState();
-    final userId = DBHelper.currentUserId;
-    if (userId != null) CoinStore.instance.setUser(userId);
     DBHelper.getProfile()
         .then((profile) {
           setCurrencyFormat('${profile['currency'] ?? 'INR'}');
@@ -642,7 +855,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     );
     if (confirmed != true) return;
     await DBHelper.logout();
-    await CoinStore.instance.setUser(null);
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const AuthGate()),
@@ -657,7 +869,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         failed = false;
       });
     }
-    CoinStore.instance.load();
     try {
       final r = await Future.wait([
         DBHelper.getTasks(),
@@ -699,20 +910,39 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     }
   }
 
-  bool _isThisMonth(Map<String, dynamic> e) =>
-      monthKey(_parseCalendarDate(e['date']) ?? DateTime.now()) ==
-      monthKey(DateTime.now());
+  bool _isThisMonth(Map<String, dynamic> e) {
+    final date = _parseCalendarDate(e['date']);
+    return date != null && monthKey(date) == monthKey(DateTime.now());
+  }
 
   double _sum(Iterable<Map<String, dynamic>> list) =>
-      list.fold(0.0, (s, e) => s + (e['amount'] as num).toDouble());
+      TransactionTotals.sum(list);
 
-  double get income => _sum(entries.where((e) => e['type'] == 'Income'));
-  double get expense => _sum(entries.where((e) => e['type'] != 'Income'));
+  List<String> get categoryFilterOptions => transactionCategoryOptions(entries);
+
+  double get income => TransactionTotals.sum(entries, type: 'Income');
+  double get expense => TransactionTotals.sum(entries, type: 'Expense');
   double get balance => income - expense;
-  double get monthIncome =>
-      _sum(entries.where((e) => e['type'] == 'Income' && _isThisMonth(e)));
-  double get monthExpense =>
-      _sum(entries.where((e) => e['type'] != 'Income' && _isThisMonth(e)));
+  DateTime get _currentMonthStart =>
+      DateTime(DateTime.now().year, DateTime.now().month);
+  double get monthIncome => TransactionTotals.sum(
+    entries,
+    type: 'Income',
+    startInclusive: _currentMonthStart,
+    endExclusive: DateTime(
+      _currentMonthStart.year,
+      _currentMonthStart.month + 1,
+    ),
+  );
+  double get monthExpense => TransactionTotals.sum(
+    entries,
+    type: 'Expense',
+    startInclusive: _currentMonthStart,
+    endExclusive: DateTime(
+      _currentMonthStart.year,
+      _currentMonthStart.month + 1,
+    ),
+  );
   double get totalSaved =>
       goals.fold(0.0, (s, g) => s + (g['saved'] as num).toDouble());
   double get totalTarget =>
@@ -721,7 +951,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   double _spentFor(Object? category) => _sum(
     entries.where(
       (e) =>
-          e['type'] != 'Income' && e['category'] == category && _isThisMonth(e),
+          TransactionTotals.isExpense(e) &&
+          e['category'] == category &&
+          _isThisMonth(e),
     ),
   );
 
@@ -755,7 +987,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     m.showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        backgroundColor: error ? red : deepPurple,
+        backgroundColor: error
+            ? Theme.of(context).colorScheme.error
+            : Theme.of(context).colorScheme.inverseSurface,
         duration: const Duration(seconds: 3),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
         content: Row(
@@ -789,37 +1023,21 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     await refreshAll();
     if (!mounted) return;
     if (entry != null) {
-      // Editing never awards coins.
       await showTransactionFeedback(
         context,
-        kind: AnimKind.success,
+        kind: isIncome ? AnimKind.expense : AnimKind.income,
         amount: amount,
+        startPoint: saved['_saveOrigin'] as Offset?,
+        targetKey: _balanceTargetKey,
       );
       return;
     }
-    int? earned;
-    int? newBalance;
-    try {
-      final award = await CoinStore.instance.awardForTransaction(
-        saved['id'] as int,
-      );
-      newBalance = award.balance;
-      if (award.earned) earned = CoinStore.coinsPerTransaction;
-    } catch (e) {
-      if (mounted) {
-        toast(
-          'Transaction saved, but coins could not be added: $e',
-          error: true,
-        );
-      }
-    }
-    if (!mounted) return;
     await showTransactionFeedback(
       context,
-      kind: isIncome ? AnimKind.income : AnimKind.expense,
+      kind: isIncome ? AnimKind.expense : AnimKind.income,
       amount: amount,
-      coinsEarned: earned,
-      balance: newBalance,
+      startPoint: saved['_saveOrigin'] as Offset?,
+      targetKey: _balanceTargetKey,
     );
     if (mounted) _checkBudgetAlert(saved);
   }
@@ -856,7 +1074,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             child: const Text('Cancel'),
           ),
           FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: red),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(c).colorScheme.error,
+            ),
             onPressed: () => Navigator.pop(c, true),
             child: const Text('Delete'),
           ),
@@ -878,13 +1098,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     appBar: AppBar(
       title: Row(
         children: [
-          const Icon(
+          Icon(
             Icons.account_balance_wallet_rounded,
-            color: green,
+            color: Theme.of(context).colorScheme.primary,
             size: 25,
           ),
           const SizedBox(width: 10),
-          const Flexible(
+          Flexible(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -895,14 +1115,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
-                    color: deepPurple,
+                    color: _primaryTextColor(context),
                   ),
                 ),
                 Text(
                   'Your money, in control',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 10, color: deepPurple),
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: _primaryTextColor(context),
+                  ),
                 ),
               ],
             ),
@@ -910,10 +1133,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         ],
       ),
       actions: [
-        ListenableBuilder(
-          listenable: CoinStore.instance,
-          builder: (_, _) => CoinChip(coins: CoinStore.instance.balance),
-        ),
         ListenableBuilder(
           listenable: SoundService.instance,
           builder: (_, _) => IconButton(
@@ -927,7 +1146,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               SoundService.instance.enabled
                   ? Icons.volume_up_rounded
                   : Icons.volume_off_rounded,
-              color: SoundService.instance.enabled ? orange : deepPurple,
+              color: SoundService.instance.enabled
+                  ? _warningColor(context)
+                  : _primaryTextColor(context),
             ),
           ),
         ),
@@ -938,47 +1159,35 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               SoundService.instance.play(SoundKind.click);
               refreshAll();
             },
-            icon: const Icon(Icons.refresh_rounded, color: deepPurple),
+            icon: Icon(
+              Icons.refresh_rounded,
+              color: _primaryTextColor(context),
+            ),
           ),
         if (MediaQuery.sizeOf(context).width < 400)
-          PopupMenuButton<String>(
+          IconButton(
             tooltip: 'More options',
-            onSelected: (value) {
-              if (value == 'refresh') {
-                SoundService.instance.play(SoundKind.click);
-                refreshAll();
-              } else {
-                _logout();
-              }
-            },
-            itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'refresh',
-                child: Row(
-                  children: [
-                    Icon(Icons.refresh_rounded),
-                    SizedBox(width: 8),
-                    Text('Refresh'),
-                  ],
-                ),
+            onPressed: () => _showActionSheet(context, [
+              (
+                'Refresh',
+                Icons.refresh_rounded,
+                () {
+                  SoundService.instance.play(SoundKind.click);
+                  refreshAll();
+                },
               ),
-              PopupMenuItem(
-                value: 'logout',
-                child: Row(
-                  children: [
-                    Icon(Icons.logout_rounded),
-                    SizedBox(width: 8),
-                    Text('Logout'),
-                  ],
-                ),
-              ),
-            ],
+              ('Logout', Icons.logout_rounded, _logout),
+            ]),
+            icon: Icon(
+              Icons.more_vert_rounded,
+              color: _primaryTextColor(context),
+            ),
           )
         else
           IconButton(
             tooltip: 'Logout',
             onPressed: _logout,
-            icon: const Icon(Icons.logout_rounded, color: deepPurple),
+            icon: Icon(Icons.logout_rounded, color: _primaryTextColor(context)),
           ),
         const SizedBox(width: 2),
       ],
@@ -988,7 +1197,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 720),
         child: loading
-            ? const Center(child: CircularProgressIndicator(color: purple))
+            ? Center(
+                child: CircularProgressIndicator(
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              )
             : failed
             ? _errorView()
             : RefreshIndicator(
@@ -999,7 +1212,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     _dashboard(),
                     _transactionsPage(),
                     _reportsPage(),
-                    const RewardsPage(),
                     ProfilePage(
                       onPreferencesChanged: (currency, theme) {
                         setState(() {
@@ -1021,48 +1233,131 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     floatingActionButton: (tab == 0 || tab == 1) && !loading && !failed
         ? FloatingActionButton.extended(
             onPressed: () => openEntry(),
-            backgroundColor: green,
+            backgroundColor: Theme.of(context).colorScheme.primary,
             foregroundColor: Colors.white,
             icon: const Icon(Icons.add),
             label: const Text('Add transaction'),
           )
         : null,
-    bottomNavigationBar: NavigationBar(
-      selectedIndex: tab > 4 ? 0 : tab,
-      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-      onDestinationSelected: (v) {
-        SoundService.instance.play(SoundKind.click);
-        setState(() => tab = v);
-      },
-      destinations: const [
-        NavigationDestination(
-          icon: Icon(Icons.dashboard),
-          selectedIcon: Icon(Icons.dashboard),
-          label: 'Home',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.receipt_long_outlined),
-          selectedIcon: Icon(Icons.receipt_long),
-          label: 'Transactions',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.analytics),
-          selectedIcon: Icon(Icons.analytics),
-          label: 'Reports',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.card_giftcard_outlined),
-          selectedIcon: Icon(Icons.card_giftcard),
-          label: 'Rewards',
-        ),
-        NavigationDestination(
-          icon: Icon(Icons.person_outline),
-          selectedIcon: Icon(Icons.person),
-          label: 'Profile',
-        ),
-      ],
-    ),
+    bottomNavigationBar: _bottomNavigationBar(),
   );
+
+  Widget _bottomNavigationBar() {
+    const destinations = [
+      (icon: Icons.dashboard, selectedIcon: Icons.dashboard, label: 'Home'),
+      (
+        icon: Icons.receipt_long_outlined,
+        selectedIcon: Icons.receipt_long,
+        label: 'Transactions',
+      ),
+      (icon: Icons.analytics, selectedIcon: Icons.analytics, label: 'Reports'),
+      (
+        icon: Icons.person_outline,
+        selectedIcon: Icons.person,
+        label: 'Profile',
+      ),
+    ];
+    final theme = Theme.of(context);
+    final selectedColor = theme.colorScheme.primary;
+    final unselectedColor = theme.colorScheme.onSurfaceVariant;
+    final indicatorColor =
+        theme.navigationBarTheme.indicatorColor ??
+        theme.colorScheme.primary.withValues(alpha: .14);
+    final compactLabels = MediaQuery.textScalerOf(context).scale(1) > 1.15;
+
+    return SafeArea(
+      top: false,
+      child: Container(
+        height: 64,
+        color:
+            theme.navigationBarTheme.backgroundColor ??
+            theme.colorScheme.surface,
+        child: Row(
+          children: [
+            for (var index = 0; index < destinations.length; index++)
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  selected: (tab > 3 ? 0 : tab) == index,
+                  label: destinations[index].label,
+                  child: InkWell(
+                    onTap: () {
+                      SoundService.instance.play(SoundKind.click);
+                      setState(() => tab = index);
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 2,
+                        vertical: 4,
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 250),
+                            curve: Curves.easeOutCubic,
+                            width: 54,
+                            height: 30,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: (tab > 3 ? 0 : tab) == index
+                                  ? indicatorColor
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: AnimatedScale(
+                              duration: const Duration(milliseconds: 250),
+                              scale: (tab > 3 ? 0 : tab) == index ? 1.08 : 1,
+                              child: Icon(
+                                (tab > 3 ? 0 : tab) == index
+                                    ? destinations[index].selectedIcon
+                                    : destinations[index].icon,
+                                color: (tab > 4 ? 0 : tab) == index
+                                    ? selectedColor
+                                    : unselectedColor,
+                                size: 22,
+                              ),
+                            ),
+                          ),
+                          if (!compactLabels ||
+                              (tab > 3 ? 0 : tab) == index) ...[
+                            const SizedBox(height: 2),
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  destinations[index].label,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  style: TextStyle(
+                                    color: (tab > 3 ? 0 : tab) == index
+                                        ? selectedColor
+                                        : unselectedColor,
+                                    fontSize:
+                                        MediaQuery.sizeOf(context).width < 340
+                                        ? 9
+                                        : MediaQuery.sizeOf(context).width < 380
+                                        ? 10
+                                        : 11,
+                                    fontWeight: (tab > 3 ? 0 : tab) == index
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Widget _errorView() => Center(
     child: Padding(
@@ -1079,7 +1374,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             onPressed: refreshAll,
             icon: const Icon(Icons.refresh),
             label: const Text('Retry'),
-            style: FilledButton.styleFrom(backgroundColor: purple),
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.primary,
+            ),
           ),
         ],
       ),
@@ -1102,17 +1399,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     physics: const AlwaysScrollableScrollPhysics(),
     padding: const EdgeInsets.fromLTRB(18, 8, 18, 100),
     children: [
-      const Text(
+      Text(
         'Your Dashboard',
         style: TextStyle(
           fontSize: 23,
           fontWeight: FontWeight.bold,
-          color: deepPurple,
+          color: _primaryTextColor(context),
         ),
       ),
       Text(
         DateFormat('EEEE, dd MMM yyyy').format(DateTime.now()),
-        style: const TextStyle(color: Colors.grey, fontSize: 12),
+        style: TextStyle(color: _mutedTextColor(context), fontSize: 12),
       ),
       const SizedBox(height: 12),
       Row(
@@ -1131,25 +1428,31 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           const SizedBox(width: 8),
           Expanded(
             child: OutlinedButton.icon(
-              onPressed: () => setState(() => tab = 3),
-              icon: const Icon(Icons.card_giftcard, size: 17),
+              onPressed: () => setState(() => tab = 2),
+              icon: const Icon(Icons.analytics, size: 17),
               label: const Text(
-                'Rewards',
+                'Reports',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
           ),
           const SizedBox(width: 8),
-          PopupMenuButton<String>(
+          IconButton(
             tooltip: 'Budgets and savings',
             icon: const Icon(Icons.more_horiz),
-            onSelected: (value) =>
-                setState(() => tab = value == 'budget' ? 5 : 6),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'budget', child: Text('Monthly budgets')),
-              PopupMenuItem(value: 'savings', child: Text('Savings goals')),
-            ],
+            onPressed: () => _showActionSheet(context, [
+              (
+                'Monthly budgets',
+                Icons.pie_chart_outline,
+                () => setState(() => tab = 4),
+              ),
+              (
+                'Savings goals',
+                Icons.savings_outlined,
+                () => setState(() => tab = 5),
+              ),
+            ]),
           ),
         ],
       ),
@@ -1161,11 +1464,21 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         Row(
           children: [
             Expanded(
-              child: _summary('Income', income, green, Icons.south_west),
+              child: _summary(
+                'Income',
+                income,
+                _incomeColor(context),
+                Icons.south_west,
+              ),
             ),
             const SizedBox(width: 11),
             Expanded(
-              child: _summary('Expenses', expense, red, Icons.north_east),
+              child: _summary(
+                'Expenses',
+                expense,
+                _expenseColor(context),
+                Icons.north_east,
+              ),
             ),
           ],
         ),
@@ -1175,9 +1488,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       const SizedBox(height: 13),
       _reveal(3, _monthlyTrendsCard()),
       const SizedBox(height: 13),
-      _reveal(4, _coinCard()),
-      const SizedBox(height: 13),
-      _reveal(5, _savingsCard()),
+      _reveal(4, _savingsCard()),
       const SizedBox(height: 22),
       _section('Spending by category', 'This month'),
       const SizedBox(height: 11),
@@ -1193,9 +1504,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         onChanged: (v) => setState(() => query = v),
         decoration: InputDecoration(
           hintText: 'Search title, category or payment',
-          prefixIcon: const Icon(Icons.search, color: purple),
+          prefixIcon: Icon(
+            Icons.search,
+            color: Theme.of(context).colorScheme.primary,
+          ),
           filled: true,
-          fillColor: Colors.white,
+          fillColor: _fieldFillColor(context),
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 14,
             vertical: 14,
@@ -1207,113 +1521,86 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         ),
       ),
       const SizedBox(height: 9),
-      Row(
-        children: [
-          Expanded(child: _transactionTypeCard('All', deepPurple)),
-          const SizedBox(width: 8),
-          Expanded(child: _transactionTypeCard('Income', green)),
-          const SizedBox(width: 8),
-          Expanded(child: _transactionTypeCard('Expense', red)),
+      SegmentedToggle(
+        labels: const ['All', 'Income', 'Expense'],
+        value: filter,
+        colors: [
+          Theme.of(context).colorScheme.primary,
+          _incomeColor(context),
+          _expenseColor(context),
         ],
+        onChanged: (value) => setState(() => filter = value),
       ),
       const SizedBox(height: 13),
       Row(
         children: [
           Expanded(
-            child: SizedBox(
+            child: _matchedDropdownField<String>(
+              context: context,
+              value: categoryFilter,
               height: 56,
-              child: DropdownButtonFormField<String>(
-                initialValue: categoryFilter,
-                isExpanded: true,
-                menuMaxHeight: math.min(
-                  280,
-                  MediaQuery.sizeOf(context).height * .4,
-                ),
-                borderRadius: BorderRadius.circular(14),
-                dropdownColor: Colors.white,
-                icon: const Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  color: green,
-                ),
-                style: const TextStyle(
-                  color: deepPurple,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-                decoration: _dropdownDecoration(labelText: 'Category').copyWith(
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 12,
-                  ),
-                ),
-                items:
-                    [
-                          'All',
-                          ...entries
-                              .map((e) => '${e['category']}')
-                              .toSet()
-                              .toList()
-                            ..sort(),
-                        ]
-                        .map(
-                          (v) => DropdownMenuItem(
-                            value: v,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                              ),
-                              child: Text(v, overflow: TextOverflow.ellipsis),
-                            ),
-                          ),
-                        )
-                        .toList(),
-                onChanged: (v) => setState(() => categoryFilter = v ?? 'All'),
+              menuMaxHeight: math.min(
+                280,
+                MediaQuery.sizeOf(context).height * .4,
               ),
+              style: TextStyle(
+                color: _primaryTextColor(context),
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+              decoration: _dropdownDecoration(context, labelText: 'Category')
+                  .copyWith(
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                  ),
+              items: categoryFilterOptions
+                  .map(
+                    (value) => DropdownMenuItem(
+                      value: value,
+                      child: Text(
+                        value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (v) => setState(() => categoryFilter = v ?? 'All'),
             ),
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: SizedBox(
+            child: _matchedDropdownField<String>(
+              context: context,
+              value: sortMode,
               height: 56,
-              child: DropdownButtonFormField<String>(
-                initialValue: sortMode,
-                isExpanded: true,
-                menuMaxHeight: math.min(
-                  280,
-                  MediaQuery.sizeOf(context).height * .4,
-                ),
-                borderRadius: BorderRadius.circular(14),
-                dropdownColor: Colors.white,
-                icon: const Icon(
-                  Icons.keyboard_arrow_down_rounded,
-                  color: green,
-                ),
-                style: const TextStyle(
-                  color: deepPurple,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-                decoration: _dropdownDecoration(labelText: 'Sort').copyWith(
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 12,
-                  ),
-                ),
-                items: const ['Newest', 'Oldest', 'Highest', 'Lowest']
-                    .map(
-                      (v) => DropdownMenuItem(
-                        value: v,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: Text(v, overflow: TextOverflow.ellipsis),
-                        ),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (v) => setState(() => sortMode = v ?? 'Newest'),
+              menuMaxHeight: math.min(
+                280,
+                MediaQuery.sizeOf(context).height * .4,
               ),
+              style: TextStyle(
+                color: _primaryTextColor(context),
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+              decoration: _dropdownDecoration(context, labelText: 'Sort')
+                  .copyWith(
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                  ),
+              items: const [
+                'Newest',
+                'Oldest',
+                'Highest',
+                'Lowest',
+              ].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
+              onChanged: (v) => setState(() => sortMode = v ?? 'Newest'),
             ),
           ),
         ],
@@ -1330,44 +1617,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     ],
   );
 
-  Widget _transactionTypeCard(String value, Color accent) {
-    final selected = filter == value;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: '$value transactions',
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () {
-          SoundService.instance.play(SoundKind.click);
-          setState(() => filter = value);
-        },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          width: double.infinity,
-          constraints: const BoxConstraints(minHeight: 46),
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-          decoration: BoxDecoration(
-            color: selected ? accent : Colors.white,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: selected ? Colors.white : accent,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _balanceCard() => Container(
+    key: _balanceTargetKey,
     padding: const EdgeInsets.all(22),
     decoration: BoxDecoration(
       gradient: const LinearGradient(
@@ -1402,12 +1653,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           ],
         ),
         const SizedBox(height: 10),
-        RollingMoney(
-          value: balance,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 31,
-            fontWeight: FontWeight.bold,
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: RollingMoney(
+            value: balance,
+            baselineAligned: true,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 31,
+              fontWeight: FontWeight.bold,
+            ),
           ),
         ),
         const SizedBox(height: 17),
@@ -1426,13 +1682,20 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       const SizedBox(width: 8),
       Text(label, style: const TextStyle(color: Colors.white70, fontSize: 12)),
       const Spacer(),
-      RollingMoney(
-        value: amount,
-        alignment: Alignment.centerRight,
-        style: const TextStyle(
-          color: Colors.white,
-          fontWeight: FontWeight.w600,
-          fontSize: 13,
+      Flexible(
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerRight,
+          child: RollingMoney(
+            value: amount,
+            alignment: Alignment.centerRight,
+            baselineAligned: true,
+            style: const TextStyle(
+              color: Colors.white,
+              fontWeight: FontWeight.w600,
+              fontSize: 13,
+            ),
+          ),
         ),
       ),
     ],
@@ -1442,7 +1705,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: _cardSurfaceColor(context),
           borderRadius: BorderRadius.circular(18),
         ),
         child: Column(
@@ -1454,17 +1717,27 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 const Spacer(),
                 Text(
                   label,
-                  style: const TextStyle(color: Colors.grey, fontSize: 11),
+                  style: TextStyle(
+                    color: _mutedTextColor(context),
+                    fontSize: 11,
+                  ),
                 ),
               ],
             ),
             const SizedBox(height: 10),
-            RollingMoney(
-              value: amount,
-              style: TextStyle(
-                color: color,
-                fontWeight: FontWeight.bold,
-                fontSize: 18,
+            SizedBox(
+              width: double.infinity,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: RollingMoney(
+                  value: amount,
+                  style: TextStyle(
+                    color: color,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 18,
+                  ),
+                ),
               ),
             ),
           ],
@@ -1477,7 +1750,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: _cardSurfaceColor(context),
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
@@ -1485,11 +1758,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'This month',
                   style: TextStyle(
-                    color: deepPurple,
+                    color: _primaryTextColor(context),
                     fontSize: 14,
                     fontWeight: FontWeight.bold,
                   ),
@@ -1497,16 +1770,28 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               ),
               Text(
                 DateFormat('MMMM yyyy').format(DateTime.now()),
-                style: const TextStyle(color: Colors.grey, fontSize: 10),
+                style: TextStyle(color: _mutedTextColor(context), fontSize: 10),
               ),
             ],
           ),
           const SizedBox(height: 12),
           Row(
             children: [
-              Expanded(child: _monthlyValue('Income', monthIncome, green)),
+              Expanded(
+                child: _monthlyValue(
+                  'Income',
+                  monthIncome,
+                  _incomeColor(context),
+                ),
+              ),
               const SizedBox(width: 14),
-              Expanded(child: _monthlyValue('Expenses', monthExpense, red)),
+              Expanded(
+                child: _monthlyValue(
+                  'Expenses',
+                  monthExpense,
+                  _expenseColor(context),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -1518,11 +1803,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 children: [
                   Expanded(
                     flex: total == 0 ? 1 : (1000 * (1 - expenseShare)).round(),
-                    child: Container(color: green),
+                    child: Container(color: _incomeColor(context)),
                   ),
                   Expanded(
                     flex: total == 0 ? 1 : (1000 * expenseShare).round(),
-                    child: Container(color: red),
+                    child: Container(color: _expenseColor(context)),
                   ),
                 ],
               ),
@@ -1532,7 +1817,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           Text(
             'Net savings ${cash.format(monthIncome - monthExpense)}',
             style: TextStyle(
-              color: monthIncome >= monthExpense ? green : red,
+              color: monthIncome >= monthExpense
+                  ? _incomeColor(context)
+                  : _expenseColor(context),
               fontSize: 11,
               fontWeight: FontWeight.w600,
             ),
@@ -1545,7 +1832,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   Widget _monthlyValue(String label, double amount, Color color) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(label, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+      Text(
+        label,
+        style: TextStyle(fontSize: 10, color: _mutedTextColor(context)),
+      ),
       const SizedBox(height: 3),
       Text(
         cash.format(amount),
@@ -1569,10 +1859,15 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     for (final entry in entries) {
       final date = _parseCalendarDate(entry['date']);
       if (date == null) continue;
+      if (!TransactionTotals.isIncome(entry) &&
+          !TransactionTotals.isExpense(entry)) {
+        continue;
+      }
       final key = monthKey(date);
       final current = totals[key] ?? (0, 0);
-      final amount = (entry['amount'] as num).toDouble();
-      totals[key] = entry['type'] == 'Income'
+      final amount = TransactionTotals.amount(entry);
+      if (amount == null) continue;
+      totals[key] = TransactionTotals.isIncome(entry)
           ? (current.$1 + amount, current.$2)
           : (current.$1, current.$2 + amount);
     }
@@ -1583,7 +1878,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: _cardSurfaceColor(context),
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
@@ -1597,7 +1892,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     width: 43,
                     child: Text(
                       DateFormat('MMM').format(month),
-                      style: const TextStyle(color: Colors.grey, fontSize: 10),
+                      style: TextStyle(
+                        color: _mutedTextColor(context),
+                        fontSize: 10,
+                      ),
                     ),
                   ),
                   Expanded(
@@ -1606,13 +1904,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                         _trendBar(
                           totals[monthKey(month)]?.$1 ?? 0,
                           maxValue,
-                          green,
+                          _incomeColor(context),
                         ),
                         const SizedBox(height: 3),
                         _trendBar(
                           totals[monthKey(month)]?.$2 ?? 0,
                           maxValue,
-                          red,
+                          _expenseColor(context),
                         ),
                       ],
                     ),
@@ -1620,13 +1918,13 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 ],
               ),
             ),
-          const Row(
+          Row(
             children: [
-              Icon(Icons.circle, size: 8, color: green),
+              Icon(Icons.circle, size: 8, color: _incomeColor(context)),
               SizedBox(width: 4),
               Text('Income', style: TextStyle(fontSize: 10)),
               SizedBox(width: 12),
-              Icon(Icons.circle, size: 8, color: red),
+              Icon(Icons.circle, size: 8, color: _expenseColor(context)),
               SizedBox(width: 4),
               Text('Expenses', style: TextStyle(fontSize: 10)),
             ],
@@ -1659,26 +1957,29 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     physics: const AlwaysScrollableScrollPhysics(),
     padding: const EdgeInsets.fromLTRB(18, 16, 18, 100),
     children: [
-      const Text(
+      Text(
         'Transactions',
         style: TextStyle(
           fontSize: 23,
           fontWeight: FontWeight.bold,
-          color: deepPurple,
+          color: _primaryTextColor(context),
         ),
       ),
       Text(
         '${visibleEntries.length} saved transaction${visibleEntries.length == 1 ? '' : 's'}',
-        style: const TextStyle(color: Colors.grey, fontSize: 12),
+        style: TextStyle(color: _mutedTextColor(context), fontSize: 12),
       ),
       const SizedBox(height: 14),
       TextField(
         onChanged: (value) => setState(() => query = value),
         decoration: InputDecoration(
           hintText: 'Search title, category or payment',
-          prefixIcon: const Icon(Icons.search, color: green),
+          prefixIcon: Icon(
+            Icons.search,
+            color: Theme.of(context).colorScheme.primary,
+          ),
           filled: true,
-          fillColor: Colors.white,
+          fillColor: _fieldFillColor(context),
           contentPadding: const EdgeInsets.symmetric(
             horizontal: 14,
             vertical: 14,
@@ -1690,101 +1991,86 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         ),
       ),
       const SizedBox(height: 9),
-      Row(
-        children: [
-          for (final item in [
-            ('All', deepPurple),
-            ('Income', green),
-            ('Expense', red),
-          ]) ...[
-            if (item.$1 != 'All') const SizedBox(width: 8),
-            Expanded(child: _transactionTypeCard(item.$1, item.$2)),
-          ],
+      SegmentedToggle(
+        labels: const ['All', 'Income', 'Expense'],
+        value: filter,
+        colors: [
+          Theme.of(context).colorScheme.primary,
+          _incomeColor(context),
+          _expenseColor(context),
         ],
+        onChanged: (value) => setState(() => filter = value),
       ),
       const SizedBox(height: 13),
       Row(
         children: [
           Expanded(
-            child: SizedBox(
+            child: _matchedDropdownField<String>(
+              context: context,
+              value: categoryFilter,
               height: 56,
-              child: DropdownButtonFormField<String>(
-                initialValue: categoryFilter,
-                isExpanded: true,
-                menuMaxHeight: math.min(
-                  280,
-                  MediaQuery.sizeOf(context).height * .4,
-                ),
-                borderRadius: BorderRadius.circular(14),
-                decoration: _dropdownDecoration(labelText: 'Category').copyWith(
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 12,
-                  ),
-                ),
-                items:
-                    [
-                          'All',
-                          ...entries
-                              .map((entry) => '${entry['category']}')
-                              .toSet()
-                              .toList()
-                            ..sort(),
-                        ]
-                        .map(
-                          (value) => DropdownMenuItem(
-                            value: value,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                              ),
-                              child: Text(
-                                value,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ),
-                        )
-                        .toList(),
-                onChanged: (value) =>
-                    setState(() => categoryFilter = value ?? 'All'),
+              menuMaxHeight: math.min(
+                280,
+                MediaQuery.sizeOf(context).height * .4,
               ),
+              style: TextStyle(color: _primaryTextColor(context)),
+              decoration: _dropdownDecoration(context, labelText: 'Category')
+                  .copyWith(
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                  ),
+              items: categoryFilterOptions
+                  .map(
+                    (value) => DropdownMenuItem(
+                      value: value,
+                      child: Text(
+                        value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) =>
+                  setState(() => categoryFilter = value ?? 'All'),
             ),
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: SizedBox(
+            child: _matchedDropdownField<String>(
+              context: context,
+              value: sortMode,
               height: 56,
-              child: DropdownButtonFormField<String>(
-                initialValue: sortMode,
-                isExpanded: true,
-                menuMaxHeight: math.min(
-                  280,
-                  MediaQuery.sizeOf(context).height * .4,
-                ),
-                borderRadius: BorderRadius.circular(14),
-                decoration: _dropdownDecoration(labelText: 'Sort').copyWith(
-                  isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 12,
-                  ),
-                ),
-                items: const ['Newest', 'Oldest', 'Highest', 'Lowest']
-                    .map(
-                      (value) => DropdownMenuItem(
-                        value: value,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          child: Text(value),
-                        ),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (value) =>
-                    setState(() => sortMode = value ?? 'Newest'),
+              menuMaxHeight: math.min(
+                280,
+                MediaQuery.sizeOf(context).height * .4,
               ),
+              style: TextStyle(color: _primaryTextColor(context)),
+              decoration: _dropdownDecoration(context, labelText: 'Sort')
+                  .copyWith(
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                  ),
+              items: const ['Newest', 'Oldest', 'Highest', 'Lowest']
+                  .map(
+                    (value) => DropdownMenuItem(
+                      value: value,
+                      child: Text(
+                        value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  )
+                  .toList(),
+              onChanged: (value) =>
+                  setState(() => sortMode = value ?? 'Newest'),
             ),
           ),
         ],
@@ -1801,53 +2087,6 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     ],
   );
 
-  Widget _coinCard() => ListenableBuilder(
-    listenable: CoinStore.instance,
-    builder: (_, _) => Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFFFFF3CF), Color(0xFFFFE19A)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(18),
-      ),
-      child: Row(
-        children: [
-          const CoinIcon(size: 44),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Reward coins',
-                  style: TextStyle(fontSize: 11, color: Color(0xFF6B4300)),
-                ),
-                RollingCount(
-                  value: CoinStore.instance.balance,
-                  style: const TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w800,
-                    color: goldText,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Flexible(
-            child: Text(
-              'Earn ${CoinStore.coinsPerTransaction} coins for every new transaction',
-              textAlign: TextAlign.right,
-              style: const TextStyle(fontSize: 10, color: Color(0xFF6B4300)),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-
   Widget _savingsCard() {
     final net = monthIncome - monthExpense;
     final rate = monthIncome > 0 ? net / monthIncome * 100 : null;
@@ -1857,21 +2096,25 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: _cardSurfaceColor(context),
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Row(
+          Row(
             children: [
-              Icon(Icons.savings, color: purple, size: 18),
-              SizedBox(width: 8),
+              Icon(
+                Icons.savings,
+                color: Theme.of(context).colorScheme.primary,
+                size: 18,
+              ),
+              const SizedBox(width: 8),
               Text(
                 'Savings insight',
                 style: TextStyle(
                   fontWeight: FontWeight.bold,
-                  color: deepPurple,
+                  color: _primaryTextColor(context),
                   fontSize: 14,
                 ),
               ),
@@ -1884,14 +2127,19 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
+                    Text(
                       'Saved this month',
-                      style: TextStyle(color: Colors.grey, fontSize: 10),
+                      style: TextStyle(
+                        color: _mutedTextColor(context),
+                        fontSize: 10,
+                      ),
                     ),
                     RollingMoney(
                       value: net,
                       style: TextStyle(
-                        color: net >= 0 ? green : red,
+                        color: net >= 0
+                            ? _incomeColor(context)
+                            : _expenseColor(context),
                         fontWeight: FontWeight.bold,
                         fontSize: 18,
                       ),
@@ -1903,14 +2151,19 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
+                    Text(
                       'Savings rate',
-                      style: TextStyle(color: Colors.grey, fontSize: 10),
+                      style: TextStyle(
+                        color: _mutedTextColor(context),
+                        fontSize: 10,
+                      ),
                     ),
                     Text(
                       rate == null ? '--' : '${rate.round()}%',
                       style: TextStyle(
-                        color: rate == null || rate >= 0 ? deepPurple : red,
+                        color: rate == null || rate >= 0
+                            ? _primaryTextColor(context)
+                            : _expenseColor(context),
                         fontWeight: FontWeight.bold,
                         fontSize: 18,
                       ),
@@ -1922,9 +2175,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           ),
           const SizedBox(height: 14),
           if (goals.isEmpty)
-            const Text(
+            Text(
               'Create a savings goal in the Savings tab to track progress here.',
-              style: TextStyle(color: Colors.grey, fontSize: 11),
+              style: TextStyle(color: _mutedTextColor(context), fontSize: 11),
             )
           else ...[
             TweenAnimationBuilder<double>(
@@ -1936,15 +2189,15 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 child: LinearProgressIndicator(
                   value: v,
                   minHeight: 9,
-                  color: green,
-                  backgroundColor: pageBg,
+                  color: _incomeColor(context),
+                  backgroundColor: _progressTrackColor(context),
                 ),
               ),
             ),
             const SizedBox(height: 7),
             Text(
               '${cash.format(totalSaved)} of ${cash.format(totalTarget)} saved across ${goals.length} goal${goals.length == 1 ? '' : 's'}',
-              style: const TextStyle(color: Colors.grey, fontSize: 11),
+              style: TextStyle(color: _mutedTextColor(context), fontSize: 11),
             ),
           ],
         ],
@@ -1957,14 +2210,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       Expanded(
         child: Text(
           title,
-          style: const TextStyle(
+          style: TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.bold,
-            color: deepPurple,
+            color: _primaryTextColor(context),
           ),
         ),
       ),
-      Text(subtitle, style: const TextStyle(fontSize: 11, color: purple)),
+      Text(
+        subtitle,
+        style: TextStyle(fontSize: 11, color: _mutedTextColor(context)),
+      ),
     ],
   );
 
@@ -1993,9 +2249,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
   }
 
   Widget _chartCard() {
+    final palette = _chartColors(context);
     final Map<String, double> map = {};
     for (final e in entries.where(
-      (x) => x['type'] != 'Income' && _isThisMonth(x),
+      (x) => TransactionTotals.isExpense(x) && _isThisMonth(x),
     )) {
       final k = '${e['category']}';
       map[k] = (map[k] ?? 0) + (e['amount'] as num).toDouble();
@@ -2010,7 +2267,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: _cardSurfaceColor(context),
         borderRadius: BorderRadius.circular(20),
       ),
       child: data.isEmpty
@@ -2040,7 +2297,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                             size: const Size(donutSize, donutSize),
                             painter: DonutPainter(
                               values: data.map((e) => e.value).toList(),
-                              colors: chartColors,
+                              colors: palette,
                               progress: t,
                               selected: sel,
                             ),
@@ -2054,9 +2311,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                 children: [
                                   Text(
                                     sel == null ? 'SPEND' : data[sel].key,
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 10,
-                                      color: Colors.grey,
+                                      color: _mutedTextColor(context),
                                       fontWeight: FontWeight.w600,
                                     ),
                                   ),
@@ -2065,10 +2322,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                       (sel == null ? total : data[sel].value) *
                                           t,
                                     ),
-                                    style: const TextStyle(
+                                    style: TextStyle(
                                       fontSize: 16,
                                       fontWeight: FontWeight.bold,
-                                      color: deepPurple,
+                                      color: _primaryTextColor(context),
                                     ),
                                   ),
                                 ],
@@ -2088,9 +2345,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   alignment: Alignment.centerLeft,
                   child: Text(
                     'Total expenses  ${cash.format(total)}',
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      color: deepPurple,
+                      color: _primaryTextColor(context),
                     ),
                   ),
                 ),
@@ -2105,7 +2362,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     double total,
     bool selected,
   ) {
-    final c = chartColors[i % chartColors.length];
+    final colors = _chartColors(context);
+    final c = colors[i % colors.length];
     final share = total <= 0 ? 0.0 : e.value / total;
     return InkWell(
       borderRadius: BorderRadius.circular(12),
@@ -2148,7 +2406,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   child: Text(
                     '${(share * 100).toStringAsFixed(0)}%',
                     textAlign: TextAlign.right,
-                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: _mutedTextColor(context),
+                    ),
                   ),
                 ),
               ],
@@ -2164,7 +2425,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   value: v,
                   minHeight: 4,
                   color: c,
-                  backgroundColor: pageBg,
+                  backgroundColor: _progressTrackColor(context),
                 ),
               ),
             ),
@@ -2179,21 +2440,24 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       return Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: Colors.white,
+          color: _cardSurfaceColor(context),
           borderRadius: BorderRadius.circular(18),
         ),
         child: Row(
           children: [
-            const Icon(Icons.pie_chart_outline, color: purple),
+            Icon(
+              Icons.pie_chart_outline,
+              color: Theme.of(context).colorScheme.primary,
+            ),
             const SizedBox(width: 10),
-            const Expanded(
+            Expanded(
               child: Text(
                 'No budgets yet. Set limits to track your spending.',
-                style: TextStyle(color: Colors.grey, fontSize: 11),
+                style: TextStyle(color: _mutedTextColor(context), fontSize: 11),
               ),
             ),
             TextButton(
-              onPressed: () => setState(() => tab = 5),
+              onPressed: () => setState(() => tab = 4),
               child: const Text('Set budget'),
             ),
           ],
@@ -2209,7 +2473,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     return Container(
       padding: const EdgeInsets.fromLTRB(15, 15, 15, 3),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: _cardSurfaceColor(context),
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
@@ -2219,7 +2483,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             Align(
               alignment: Alignment.centerRight,
               child: TextButton(
-                onPressed: () => setState(() => tab = 5),
+                onPressed: () => setState(() => tab = 4),
                 child: Text('View all ${budgets.length} budgets'),
               ),
             )
@@ -2234,7 +2498,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     final spent = _spentFor(b['category']);
     final limit = (b['amount'] as num).toDouble();
     final ratio = limit <= 0 ? 0.0 : spent / limit;
-    final c = ratio >= 1 ? red : (ratio >= .8 ? orange : purple);
+    final c = ratio >= 1
+        ? _expenseColor(context)
+        : (ratio >= .8
+              ? _warningColor(context)
+              : Theme.of(context).colorScheme.primary);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(
@@ -2273,7 +2541,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 value: v,
                 minHeight: 8,
                 color: c,
-                backgroundColor: pageBg,
+                backgroundColor: _progressTrackColor(context),
               ),
             ),
           ),
@@ -2282,7 +2550,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             alignment: Alignment.centerLeft,
             child: Text(
               '${_formatExactCurrency(spent)} of ${_formatExactCurrency(limit)}',
-              style: const TextStyle(color: Colors.grey, fontSize: 10),
+              style: TextStyle(color: _mutedTextColor(context), fontSize: 10),
             ),
           ),
         ],
@@ -2292,12 +2560,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
 
   Widget _entryTile(Map<String, dynamic> e) {
     final inc = e['type'] == 'Income';
-    final color = inc ? green : red;
+    final color = inc ? _incomeColor(context) : _expenseColor(context);
     return Container(
       margin: const EdgeInsets.only(bottom: 9),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: _cardSurfaceColor(context),
         borderRadius: BorderRadius.circular(16),
       ),
       child: Row(
@@ -2321,7 +2589,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   '${e['category']} • ${dateLabel(e['date'])} • ${e['payment_method'] ?? 'Cash'}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.grey, fontSize: 9),
+                  style: TextStyle(
+                    color: _mutedTextColor(context),
+                    fontSize: 9,
+                  ),
                 ),
               ],
             ),
@@ -2344,13 +2615,21 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     tooltip: 'Edit',
                     visualDensity: VisualDensity.compact,
                     onPressed: () => openEntry(e),
-                    icon: const Icon(Icons.edit, color: purple, size: 17),
+                    icon: Icon(
+                      Icons.edit,
+                      color: Theme.of(context).colorScheme.primary,
+                      size: 17,
+                    ),
                   ),
                   IconButton(
                     tooltip: 'Delete',
                     visualDensity: VisualDensity.compact,
                     onPressed: () => deleteEntry(e),
-                    icon: const Icon(Icons.delete, color: red, size: 17),
+                    icon: Icon(
+                      Icons.delete,
+                      color: _expenseColor(context),
+                      size: 17,
+                    ),
                   ),
                 ],
               ),
@@ -2515,16 +2794,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       final d = _parseCalendarDate(e['date']);
       return d != null && monthKey(d) == key;
     }).toList();
-    final reportIncome = _sum(rangeEntries.where((e) => e['type'] == 'Income'));
-    final reportExpense = _sum(
-      rangeEntries.where((e) => e['type'] != 'Income'),
-    );
+    final reportIncome = _sum(rangeEntries.where(TransactionTotals.isIncome));
+    final reportExpense = _sum(rangeEntries.where(TransactionTotals.isExpense));
     final net = reportIncome - reportExpense;
-    final monthlyIncome = _sum(
-      monthEntries.where((e) => e['type'] == 'Income'),
-    );
+    final monthlyIncome = _sum(monthEntries.where(TransactionTotals.isIncome));
     final monthlyExpense = _sum(
-      monthEntries.where((e) => e['type'] != 'Income'),
+      monthEntries.where(TransactionTotals.isExpense),
     );
     final previous = DateTime(reportMonth.year, reportMonth.month - 1);
     final previousKey = monthKey(previous);
@@ -2533,14 +2808,14 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       return d != null && monthKey(d) == previousKey;
     }).toList();
     final previousIncome = _sum(
-      previousEntries.where((e) => e['type'] == 'Income'),
+      previousEntries.where(TransactionTotals.isIncome),
     );
     final previousExpense = _sum(
-      previousEntries.where((e) => e['type'] != 'Income'),
+      previousEntries.where(TransactionTotals.isExpense),
     );
 
     final categoryTotals = <String, double>{};
-    for (final e in rangeEntries.where((e) => e['type'] != 'Income')) {
+    for (final e in rangeEntries.where(TransactionTotals.isExpense)) {
       final category = '${e['category']}';
       categoryTotals[category] =
           (categoryTotals[category] ?? 0) + (e['amount'] as num).toDouble();
@@ -2552,63 +2827,75 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(18, 16, 18, 100),
       children: [
-        const Text(
+        Text(
           'Financial reports',
           style: TextStyle(
             fontSize: 23,
             fontWeight: FontWeight.bold,
-            color: deepPurple,
+            color: _primaryTextColor(context),
           ),
         ),
-        const Text(
+        Text(
           'Export real transactions for any date range.',
-          style: TextStyle(color: Colors.grey, fontSize: 12),
+          style: TextStyle(color: _mutedTextColor(context), fontSize: 12),
         ),
         const SizedBox(height: 14),
         LayoutBuilder(
           builder: (context, constraints) {
-            final periodField = SizedBox(
+            final periodField = _matchedDropdownField<String>(
+              context: context,
+              value: reportPeriod,
               height: 56,
-              child: DropdownButtonFormField<String>(
-                initialValue: reportPeriod,
-                isExpanded: true,
-                menuMaxHeight: math.min(
-                  280,
-                  MediaQuery.sizeOf(context).height * .4,
-                ),
-                decoration: _dropdownDecoration(labelText: 'Report period')
-                    .copyWith(
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 12,
+              menuMaxHeight: math.min(
+                280,
+                MediaQuery.sizeOf(context).height * .4,
+              ),
+              style: TextStyle(color: _primaryTextColor(context)),
+              decoration:
+                  _dropdownDecoration(
+                    context,
+                    labelText: 'Report period',
+                  ).copyWith(
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                  ),
+              items: const ['Daily', 'Weekly', 'Monthly', 'Yearly', 'Custom']
+                  .map(
+                    (period) => DropdownMenuItem(
+                      value: period,
+                      child: Text(
+                        period,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                items: const ['Daily', 'Weekly', 'Monthly', 'Yearly', 'Custom']
-                    .map(
-                      (period) =>
-                          DropdownMenuItem(value: period, child: Text(period)),
-                    )
-                    .toList(),
-                onChanged: (period) async {
-                  if (period == null) return;
-                  setState(() => reportPeriod = period);
-                  if (period == 'Custom') await _pickReportDate();
-                },
-              ),
+                  )
+                  .toList(),
+              onChanged: (period) async {
+                if (period == null) return;
+                setState(() => reportPeriod = period);
+                if (period == 'Custom') await _pickReportDate();
+              },
             );
             final dateRangeButton = SizedBox(
               height: 56,
               child: TextButton.icon(
                 onPressed: _pickReportDate,
-                icon: const Icon(Icons.calendar_month, color: green),
+                icon: Icon(
+                  Icons.calendar_month,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
                 label: Text(
-                  '${DateFormat('dd MMM').format(range.start)} – '
-                  '${DateFormat('dd MMM yyyy').format(range.end.subtract(const Duration(days: 1)))}',
+                  MediaQuery.sizeOf(context).width < 360
+                      ? '${DateFormat('dd/MM/yy').format(range.start)}–${DateFormat('dd/MM/yy').format(range.end.subtract(const Duration(days: 1)))}'
+                      : '${DateFormat('dd MMM').format(range.start)} – ${DateFormat('dd MMM yyyy').format(range.end.subtract(const Duration(days: 1)))}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: deepPurple,
+                  style: TextStyle(
+                    color: _primaryTextColor(context),
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
                   ),
@@ -2616,7 +2903,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 style: TextButton.styleFrom(
                   minimumSize: const Size.fromHeight(56),
                   alignment: Alignment.centerLeft,
-                  backgroundColor: Colors.white,
+                  backgroundColor: _fieldFillColor(context),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
                   ),
@@ -2644,26 +2931,71 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         ),
         const SizedBox(height: 8),
         if (exporting)
-          const LinearProgressIndicator(color: green)
+          LinearProgressIndicator(color: Theme.of(context).colorScheme.primary)
         else
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+          Row(
             children: [
-              OutlinedButton.icon(
-                onPressed: () => _exportReport('pdf'),
-                icon: const Icon(Icons.picture_as_pdf_outlined),
-                label: const Text('Export PDF'),
+              Expanded(
+                child: SizedBox(
+                  height: 48,
+                  child: FilledButton.icon(
+                    onPressed: () => _exportReport('pdf'),
+                    icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                    label: const Text(
+                      'Export PDF',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    style: FilledButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                    ),
+                  ),
+                ),
               ),
-              OutlinedButton.icon(
-                onPressed: () => _exportReport('excel'),
-                icon: const Icon(Icons.table_view_outlined),
-                label: const Text('Export Excel'),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SizedBox(
+                  height: 48,
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => _exportReport('excel'),
+                    icon: const Icon(Icons.table_view_outlined, size: 18),
+                    label: const Text(
+                      'Export Excel',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    style: FilledButton.styleFrom(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                    ),
+                  ),
+                ),
               ),
-              FilledButton.tonalIcon(
-                onPressed: () => _exportReport('share'),
-                icon: const Icon(Icons.share_outlined),
-                label: const Text('Share report'),
+              const SizedBox(width: 8),
+              SizedBox(
+                width: 48,
+                height: 48,
+                child: Tooltip(
+                  message: 'Share report',
+                  child: Semantics(
+                    button: true,
+                    label: 'Share report',
+                    child: IconButton.filledTonal(
+                      onPressed: () => _exportReport('share'),
+                      style: IconButton.styleFrom(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.share_outlined, size: 19),
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
@@ -2671,35 +3003,53 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         Row(
           children: [
             Expanded(
-              child: _summary('Income', reportIncome, green, Icons.south_west),
+              child: _summary(
+                'Income',
+                reportIncome,
+                _incomeColor(context),
+                Icons.south_west,
+              ),
             ),
             const SizedBox(width: 11),
             Expanded(
-              child: _summary('Expenses', reportExpense, red, Icons.north_east),
+              child: _summary(
+                'Expenses',
+                reportExpense,
+                _expenseColor(context),
+                Icons.north_east,
+              ),
             ),
           ],
         ),
         const SizedBox(height: 11),
+        _reportComparisonCard(reportIncome, reportExpense),
+        const SizedBox(height: 11),
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: _cardSurfaceColor(context),
             borderRadius: BorderRadius.circular(18),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Remaining balance / savings',
-                style: TextStyle(fontSize: 11, color: Colors.grey),
+                style: TextStyle(fontSize: 11, color: _mutedTextColor(context)),
               ),
               const SizedBox(height: 5),
-              Text(
-                cash.format(net),
-                style: TextStyle(
-                  fontSize: 24,
-                  fontWeight: FontWeight.bold,
-                  color: net >= 0 ? green : red,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: RollingMoney(
+                  value: net,
+                  style: TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                    color: net >= 0
+                        ? _incomeColor(context)
+                        : _expenseColor(context),
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
@@ -2712,7 +3062,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 '${cash.format(previousIncome - previousExpense)} '
                 '(income ${cash.format(previousIncome)}, '
                 'expenses ${cash.format(previousExpense)})',
-                style: const TextStyle(fontSize: 11, color: Colors.grey),
+                style: TextStyle(fontSize: 11, color: _mutedTextColor(context)),
               ),
             ],
           ),
@@ -2723,7 +3073,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            color: Colors.white,
+            color: _cardSurfaceColor(context),
             borderRadius: BorderRadius.circular(18),
           ),
           child: categories.isEmpty
@@ -2743,7 +3093,9 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                               width: 9,
                               height: 9,
                               decoration: BoxDecoration(
-                                color: chartColors[i % chartColors.length],
+                                color: _chartColors(
+                                  context,
+                                )[i % _chartColors(context).length],
                                 shape: BoxShape.circle,
                               ),
                             ),
@@ -2754,11 +3106,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                                 style: const TextStyle(fontSize: 12),
                               ),
                             ),
-                            Text(
-                              cash.format(categories[i].value),
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w700,
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerRight,
+                                child: Text(
+                                  cash.format(categories[i].value),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
                               ),
                             ),
                           ],
@@ -2769,8 +3127,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                       alignment: Alignment.centerLeft,
                       child: Text(
                         'Highest spending: ${categories.first.key}',
-                        style: const TextStyle(
-                          color: deepPurple,
+                        style: TextStyle(
+                          color: _primaryTextColor(context),
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -2794,7 +3152,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             final spent = monthEntries
                 .where(
                   (e) =>
-                      e['type'] != 'Income' &&
+                      TransactionTotals.isExpense(e) &&
                       '${e['category']}' == '${b['category']}',
                 )
                 .fold<double>(
@@ -2807,7 +3165,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               margin: const EdgeInsets.only(bottom: 9),
               padding: const EdgeInsets.all(13),
               decoration: BoxDecoration(
-                color: Colors.white,
+                color: _cardSurfaceColor(context),
                 borderRadius: BorderRadius.circular(15),
               ),
               child: Column(
@@ -2822,15 +3180,32 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                         ),
                       ),
                       Flexible(
-                        child: Text(
-                          '${_formatExactCurrency(spent)} / ${_formatExactCurrency(limit)}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.right,
-                          style: TextStyle(
-                            color: over ? red : deepPurple,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerRight,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              RollingMoney(
+                                value: spent,
+                                style: TextStyle(
+                                  color: over
+                                      ? _expenseColor(context)
+                                      : _primaryTextColor(context),
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const Text(' / '),
+                              RollingMoney(
+                                value: limit,
+                                style: TextStyle(
+                                  color: _primaryTextColor(context),
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -2842,8 +3217,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     child: LinearProgressIndicator(
                       value: ratio.clamp(0.0, 1.0).toDouble(),
                       minHeight: 8,
-                      color: over ? red : (ratio >= .8 ? orange : green),
-                      backgroundColor: pageBg,
+                      color: over
+                          ? _expenseColor(context)
+                          : (ratio >= .8
+                                ? _warningColor(context)
+                                : _incomeColor(context)),
+                      backgroundColor: _progressTrackColor(context),
                     ),
                   ),
                   const SizedBox(height: 5),
@@ -2852,8 +3231,15 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                     child: Text(
                       over
                           ? 'Over budget by ${_formatExactCurrency(spent - limit)}'
-                          : '${_formatExactCurrency(limit - spent)} remaining',
-                      style: TextStyle(color: over ? red : green, fontSize: 10),
+                          : '${(ratio * 100).round()}% used • ${_formatExactCurrency(limit - spent)} remaining',
+                      style: TextStyle(
+                        color: over
+                            ? _expenseColor(context)
+                            : (ratio >= .8
+                                  ? _warningColor(context)
+                                  : _incomeColor(context)),
+                        fontSize: 10,
+                      ),
                     ),
                   ),
                 ],
@@ -2875,6 +3261,76 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
     );
   }
 
+  Widget _reportComparisonCard(double incomeTotal, double expenseTotal) {
+    final colors = Theme.of(context).extension<FinanceColors>();
+    final maxValue = math.max(incomeTotal, expenseTotal);
+    Widget bar(String label, double value, Color color) => Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(label, style: const TextStyle(fontSize: 12)),
+              ),
+              Text(
+                cash.format(value),
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: maxValue == 0 ? 0 : value / maxValue),
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeOutCubic,
+            builder: (context, progress, _) => ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: LinearProgressIndicator(
+                value: progress,
+                minHeight: 9,
+                color: color,
+                backgroundColor: Theme.of(context)
+                    .colorScheme
+                    .surfaceContainerHighest,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: _cardSurfaceColor(context),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Income and expenses',
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: _primaryTextColor(context),
+            ),
+          ),
+          const SizedBox(height: 10),
+          bar('Income', incomeTotal, colors?.income ?? _incomeColor(context)),
+          bar(
+            'Expenses',
+            expenseTotal,
+            colors?.expense ?? _expenseColor(context),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _budgetPage() => ListView(
     physics: const AlwaysScrollableScrollPhysics(),
     padding: const EdgeInsets.all(18),
@@ -2887,17 +3343,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           label: const Text('Dashboard'),
         ),
       ),
-      const Text(
+      Text(
         'Monthly budgets',
         style: TextStyle(
           fontSize: 23,
           fontWeight: FontWeight.bold,
-          color: deepPurple,
+          color: _primaryTextColor(context),
         ),
       ),
-      const Text(
+      Text(
         'Set category limits and monitor your spending.',
-        style: TextStyle(color: Colors.grey, fontSize: 12),
+        style: TextStyle(color: _mutedTextColor(context), fontSize: 12),
       ),
       const SizedBox(height: 15),
       FilledButton.icon(
@@ -2905,7 +3361,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         icon: const Icon(Icons.add),
         label: const Text('Set category budget'),
         style: FilledButton.styleFrom(
-          backgroundColor: purple,
+          backgroundColor: Theme.of(context).colorScheme.primary,
           padding: const EdgeInsets.all(14),
         ),
       ),
@@ -2930,7 +3386,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       margin: const EdgeInsets.only(bottom: 11),
       padding: const EdgeInsets.all(15),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: _cardSurfaceColor(context),
         borderRadius: BorderRadius.circular(17),
       ),
       child: Column(
@@ -2946,15 +3402,32 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                 ),
               ),
               Flexible(
-                child: Text(
-                  '${_formatExactCurrency(spent)} / ${_formatExactCurrency(limit)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    fontSize: 10,
-                    color: over ? red : deepPurple,
-                    fontWeight: FontWeight.w600,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      RollingMoney(
+                        value: spent,
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: over
+                              ? _expenseColor(context)
+                              : _primaryTextColor(context),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const Text(' / '),
+                      RollingMoney(
+                        value: limit,
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: _primaryTextColor(context),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -2969,7 +3442,11 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   SoundService.instance.play(SoundKind.delete);
                   if (mounted) toast('Budget deleted');
                 },
-                icon: const Icon(Icons.delete, color: red, size: 19),
+                icon: Icon(
+                  Icons.delete,
+                  color: _expenseColor(context),
+                  size: 19,
+                ),
               ),
             ],
           ),
@@ -2982,8 +3459,12 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               child: LinearProgressIndicator(
                 value: v,
                 minHeight: 10,
-                color: over ? red : purple,
-                backgroundColor: pageBg,
+                color: over
+                    ? _expenseColor(context)
+                    : (p >= .8
+                          ? _warningColor(context)
+                          : _incomeColor(context)),
+                backgroundColor: _progressTrackColor(context),
               ),
             ),
           ),
@@ -2993,8 +3474,15 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             child: Text(
               over
                   ? 'Over budget by ${_formatExactCurrency(spent - limit)}'
-                  : '${_formatExactCurrency(limit - spent)} remaining',
-              style: TextStyle(color: over ? red : green, fontSize: 11),
+                  : '${(p * 100).round()}% used • ${_formatExactCurrency(limit - spent)} remaining',
+              style: TextStyle(
+                color: over
+                    ? _expenseColor(context)
+                    : (p >= .8
+                          ? _warningColor(context)
+                          : _incomeColor(context)),
+                fontSize: 11,
+              ),
             ),
           ),
         ],
@@ -3032,17 +3520,17 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
           label: const Text('Dashboard'),
         ),
       ),
-      const Text(
+      Text(
         'Savings goals',
         style: TextStyle(
           fontSize: 23,
           fontWeight: FontWeight.bold,
-          color: deepPurple,
+          color: _primaryTextColor(context),
         ),
       ),
-      const Text(
+      Text(
         'Create targets and track your savings progress.',
-        style: TextStyle(color: Colors.grey, fontSize: 12),
+        style: TextStyle(color: _mutedTextColor(context), fontSize: 12),
       ),
       const SizedBox(height: 15),
       FilledButton.icon(
@@ -3050,7 +3538,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
         icon: const Icon(Icons.add),
         label: const Text('Create savings goal'),
         style: FilledButton.styleFrom(
-          backgroundColor: purple,
+          backgroundColor: Theme.of(context).colorScheme.primary,
           padding: const EdgeInsets.all(14),
         ),
       ),
@@ -3074,14 +3562,18 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: _cardSurfaceColor(context),
         borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
         children: [
           Row(
             children: [
-              const Icon(Icons.flag, color: purple, size: 22),
+              Icon(
+                Icons.flag,
+                color: Theme.of(context).colorScheme.primary,
+                size: 22,
+              ),
               const SizedBox(width: 9),
               Expanded(
                 child: Text(
@@ -3092,7 +3584,10 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               IconButton(
                 tooltip: 'Add savings',
                 onPressed: () => _addSavings(g),
-                icon: const Icon(Icons.add, color: purple),
+                icon: Icon(
+                  Icons.add,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
               ),
               IconButton(
                 tooltip: 'Delete goal',
@@ -3105,7 +3600,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
                   SoundService.instance.play(SoundKind.delete);
                   if (mounted) toast('Goal deleted');
                 },
-                icon: const Icon(Icons.delete, color: red),
+                icon: Icon(Icons.delete, color: _expenseColor(context)),
               ),
             ],
           ),
@@ -3118,8 +3613,8 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               child: LinearProgressIndicator(
                 value: v,
                 minHeight: 11,
-                color: green,
-                backgroundColor: pageBg,
+                color: _incomeColor(context),
+                backgroundColor: _progressTrackColor(context),
               ),
             ),
           ),
@@ -3128,15 +3623,15 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
             children: [
               Text(
                 cash.format(saved),
-                style: const TextStyle(
-                  color: green,
+                style: TextStyle(
+                  color: _incomeColor(context),
                   fontWeight: FontWeight.bold,
                 ),
               ),
               const Spacer(),
               Text(
                 'Target ${cash.format(target)}',
-                style: const TextStyle(fontSize: 11, color: Colors.grey),
+                style: TextStyle(fontSize: 11, color: _mutedTextColor(context)),
               ),
             ],
           ),
@@ -3145,7 +3640,7 @@ class _HomeScreenState extends State<HomeScreen> with TickerProviderStateMixin {
               alignment: Alignment.centerLeft,
               child: Text(
                 'Target date: ${dateLabel(g['deadline'])}',
-                style: const TextStyle(fontSize: 10, color: Colors.grey),
+                style: TextStyle(fontSize: 10, color: _mutedTextColor(context)),
               ),
             ),
         ],
@@ -3230,70 +3725,24 @@ class _SavingsAmountDialogState extends State<SavingsAmountDialog> {
   );
 }
 
-/// Small gold pill showing the live coin balance (app bar).
-class CoinChip extends StatelessWidget {
-  final int coins;
-  const CoinChip({super.key, required this.coins});
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.fromLTRB(5, 4, 10, 4),
-    decoration: BoxDecoration(
-      color: const Color(0xFFFFF3CF),
-      borderRadius: BorderRadius.circular(20),
-    ),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const CoinIcon(size: 20),
-        const SizedBox(width: 5),
-        RollingCount(
-          value: coins,
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-            fontSize: 12,
-            color: goldText,
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-/// Money counter that animates smoothly from its previous value to the new one.
 class RollingMoney extends StatelessWidget {
   final double value;
   final TextStyle style;
   final Alignment alignment;
+  final bool baselineAligned;
   const RollingMoney({
     super.key,
     required this.value,
     required this.style,
     this.alignment = Alignment.centerLeft,
+    this.baselineAligned = false,
   });
   @override
-  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    tween: Tween(begin: 0, end: value),
-    duration: const Duration(milliseconds: 950),
-    curve: Curves.easeOutCubic,
-    builder: (_, v, _) => FittedBox(
-      fit: BoxFit.scaleDown,
-      alignment: alignment,
-      child: Text(cash.format(v), style: style),
-    ),
-  );
-}
-
-/// Integer counter (coins) that animates between values.
-class RollingCount extends StatelessWidget {
-  final int value;
-  final TextStyle style;
-  const RollingCount({super.key, required this.value, required this.style});
-  @override
-  Widget build(BuildContext context) => TweenAnimationBuilder<int>(
-    tween: IntTween(begin: 0, end: value),
-    duration: const Duration(milliseconds: 900),
-    curve: Curves.easeOutCubic,
-    builder: (_, v, _) => Text('$v', style: style),
+  Widget build(BuildContext context) => RollingNumber(
+    value: value,
+    style: style,
+    symbol: cash.currencySymbol,
+    baselineAligned: baselineAligned,
   );
 }
 
@@ -3348,30 +3797,14 @@ class EntrySheet extends StatefulWidget {
 }
 
 class _EntrySheetState extends State<EntrySheet> {
+  final GlobalKey _saveButtonKey = GlobalKey();
   final formKey = GlobalKey<FormState>();
   late final TextEditingController title, amount;
   String type = 'Expense', category = 'Food', payment = 'Cash';
   DateTime date = _calendarDate(DateTime.now());
   bool saving = false;
-  final expenseCats = [
-    'Food',
-    'Shopping',
-    'Travel',
-    'Health',
-    'Education',
-    'Bills',
-    'Entertainment',
-    'Rent',
-    'Other',
-  ];
-  final incomeCats = [
-    'Salary',
-    'Freelance',
-    'Business',
-    'Investment',
-    'Gift',
-    'Other',
-  ];
+  final expenseCats = expenseCategories;
+  final incomeCats = incomeCategories;
   static const paymentIcons = <String, IconData>{
     'Cash': Icons.payments,
     'UPI': Icons.qr_code_2_rounded,
@@ -3417,24 +3850,25 @@ class _EntrySheetState extends State<EntrySheet> {
   @override
   Widget build(BuildContext context) {
     final cats = type == 'Income' ? incomeCats : expenseCats;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final media = MediaQuery.of(context);
+    final keyboardInset = media.viewInsets.bottom;
     if (!cats.contains(category)) category = cats.first;
     return Container(
       constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * .92,
+        maxHeight: math.min(
+          media.size.height * .92,
+          math.max(0.0, media.size.height - keyboardInset),
+        ),
       ),
-      decoration: const BoxDecoration(
-        color: Colors.white,
+      decoration: BoxDecoration(
+        color: _fieldFillColor(context),
         borderRadius: BorderRadius.vertical(top: Radius.circular(27)),
       ),
       child: SafeArea(
         top: false,
         child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            20,
-            12,
-            20,
-            MediaQuery.of(context).viewInsets.bottom + 20,
-          ),
+          padding: EdgeInsets.fromLTRB(20, 12, 20, keyboardInset + 20),
           child: Form(
             key: formKey,
             child: Column(
@@ -3445,7 +3879,7 @@ class _EntrySheetState extends State<EntrySheet> {
                     width: 42,
                     height: 5,
                     decoration: BoxDecoration(
-                      color: Colors.black12,
+                      color: dark ? Colors.white24 : Colors.black12,
                       borderRadius: BorderRadius.circular(8),
                     ),
                   ),
@@ -3455,19 +3889,21 @@ class _EntrySheetState extends State<EntrySheet> {
                   widget.entry == null
                       ? 'Add transaction'
                       : 'Update transaction',
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 21,
                     fontWeight: FontWeight.bold,
-                    color: deepPurple,
+                    color: _primaryTextColor(context),
                   ),
                 ),
                 const SizedBox(height: 17),
-                Row(
-                  children: [
-                    Expanded(child: _typeButton('Expense', red)),
-                    const SizedBox(width: 10),
-                    Expanded(child: _typeButton('Income', green)),
-                  ],
+                SegmentedToggle(
+                  labels: const ['Expense', 'Income'],
+                  value: type,
+                  colors: [_expenseColor(context), _incomeColor(context)],
+                  onChanged: (value) => setState(() {
+                    type = value;
+                    category = value == 'Income' ? 'Salary' : 'Food';
+                  }),
                 ),
                 const SizedBox(height: 15),
                 _label('Transaction title'),
@@ -3485,6 +3921,28 @@ class _EntrySheetState extends State<EntrySheet> {
                 ),
                 const SizedBox(height: 12),
                 _label('Amount'),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: amount,
+                  builder: (context, editing, _) {
+                    final parsed = _parseAmount(editing.text) ?? 0;
+                    final tint = Theme.of(context).extension<FinanceColors>();
+                    return Align(
+                      alignment: Alignment.centerRight,
+                      child: RollingNumber(
+                        value: parsed,
+                        symbol: cash.currencySymbol,
+                        style: TextStyle(
+                          fontSize: 27,
+                          fontWeight: FontWeight.w700,
+                          color: type == 'Income'
+                              ? tint?.income ?? green
+                              : tint?.expense ?? red,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const SizedBox(height: 6),
                 TextFormField(
                   controller: amount,
                   keyboardType: const TextInputType.numberWithOptions(
@@ -3503,70 +3961,52 @@ class _EntrySheetState extends State<EntrySheet> {
                 ),
                 const SizedBox(height: 12),
                 _label('Category'),
-                LayoutBuilder(
-                  builder: (context, constraints) => InputDecorator(
-                    decoration: _dropdownDecoration(
-                      hintText: 'Choose category',
-                      icon: Icons.category,
-                    ),
-                    child: DropdownButton<String>(
-                      value: category,
-                      isExpanded: true,
-                      menuWidth: constraints.maxWidth,
-                      menuMaxHeight: math.min(
-                        216,
-                        MediaQuery.sizeOf(context).height * .30,
-                      ),
-                      itemHeight: 48,
-                      borderRadius: BorderRadius.circular(14),
-                      dropdownColor: Colors.white,
-                      underline: const SizedBox.shrink(),
-                      icon: const Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        color: green,
-                      ),
-                      style: const TextStyle(
-                        color: deepPurple,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                      ),
-                      items: cats
-                          .map(
-                            (v) => DropdownMenuItem(
-                              value: v,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                ),
-                                child: Text(v, overflow: TextOverflow.ellipsis),
-                              ),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) {
-                        if (v != null) setState(() => category = v);
-                      },
-                    ),
+                _matchedDropdownField<String>(
+                  context: context,
+                  value: category,
+                  menuMaxHeight: math.min(
+                    216,
+                    MediaQuery.sizeOf(context).height * .30,
                   ),
-                ),
-                const SizedBox(height: 12),
-                _label('Payment method (record only)'),
-                DropdownButtonFormField<String>(
-                  initialValue: payment,
-                  isExpanded: true,
-                  menuMaxHeight: 280,
-                  borderRadius: BorderRadius.circular(14),
-                  dropdownColor: Colors.white,
-                  icon: const Icon(
-                    Icons.keyboard_arrow_down_rounded,
-                    color: green,
-                  ),
-                  style: const TextStyle(
-                    color: deepPurple,
+                  style: TextStyle(
+                    color: _primaryTextColor(context),
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
                   ),
                   decoration: _dropdownDecoration(
+                    context,
+                    hintText: 'Choose category',
+                    icon: Icons.category,
+                  ),
+                  items: cats
+                      .map(
+                        (v) => DropdownMenuItem(
+                          value: v,
+                          child: Text(
+                            v,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => category = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                _label('Payment method (record only)'),
+                _matchedDropdownField<String>(
+                  context: context,
+                  value: payment,
+                  menuMaxHeight: 280,
+                  style: TextStyle(
+                    color: _primaryTextColor(context),
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  decoration: _dropdownDecoration(
+                    context,
                     hintText: 'Choose payment method',
                     icon: Icons.payments,
                   ),
@@ -3576,10 +4016,18 @@ class _EntrySheetState extends State<EntrySheet> {
                           value: v,
                           child: Row(
                             children: [
-                              Icon(paymentIcons[v], size: 18, color: green),
+                              Icon(
+                                paymentIcons[v],
+                                size: 18,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
                               const SizedBox(width: 10),
                               Expanded(
-                                child: Text(v, overflow: TextOverflow.ellipsis),
+                                child: Text(
+                                  v,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
                             ],
                           ),
@@ -3596,15 +4044,21 @@ class _EntrySheetState extends State<EntrySheet> {
                   width: double.infinity,
                   child: TextButton.icon(
                     onPressed: _pickDate,
-                    icon: const Icon(Icons.calendar_month, color: green),
+                    icon: Icon(
+                      Icons.calendar_month,
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
                     label: Text(
                       DateFormat('dd MMM yyyy').format(date),
-                      style: const TextStyle(color: deepPurple),
+                      style: TextStyle(color: _primaryTextColor(context)),
                     ),
                     style: TextButton.styleFrom(
                       minimumSize: const Size.fromHeight(56),
                       alignment: Alignment.centerLeft,
-                      backgroundColor: pageBg,
+                      backgroundColor: _fieldFillColor(
+                        context,
+                        lightColor: pageBg,
+                      ),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(13),
                       ),
@@ -3616,9 +4070,10 @@ class _EntrySheetState extends State<EntrySheet> {
                   width: double.infinity,
                   height: 52,
                   child: FilledButton(
+                    key: _saveButtonKey,
                     onPressed: saving ? null : _save,
                     style: FilledButton.styleFrom(
-                      backgroundColor: purple,
+                      backgroundColor: Theme.of(context).colorScheme.primary,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
                       ),
@@ -3652,48 +4107,26 @@ class _EntrySheetState extends State<EntrySheet> {
     );
   }
 
-  Widget _typeButton(String value, Color color) {
-    final selected = type == value;
-    return InkWell(
-      borderRadius: BorderRadius.circular(13),
-      onTap: () => setState(() {
-        type = value;
-        category = value == 'Income' ? 'Salary' : 'Food';
-      }),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(vertical: 13),
-        decoration: BoxDecoration(
-          color: selected ? color.withValues(alpha: .12) : pageBg,
-          borderRadius: BorderRadius.circular(13),
-          border: Border.all(color: selected ? color : Colors.transparent),
-        ),
-        child: Center(
-          child: Text(
-            value,
-            style: TextStyle(color: color, fontWeight: FontWeight.bold),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _label(String s) => Padding(
     padding: const EdgeInsets.only(bottom: 7),
     child: Text(
       s,
-      style: const TextStyle(
+      style: TextStyle(
         fontWeight: FontWeight.w600,
         fontSize: 12,
-        color: deepPurple,
+        color: _primaryTextColor(context),
       ),
     ),
   );
   InputDecoration _decoration(String hint, IconData icon) => InputDecoration(
     hintText: hint,
-    prefixIcon: Icon(icon, color: purple, size: 19),
+    prefixIcon: Icon(
+      icon,
+      color: Theme.of(context).colorScheme.primary,
+      size: 19,
+    ),
     filled: true,
-    fillColor: pageBg,
+    fillColor: _fieldFillColor(context, lightColor: pageBg),
     contentPadding: const EdgeInsets.symmetric(vertical: 14, horizontal: 12),
     border: OutlineInputBorder(
       borderRadius: BorderRadius.circular(13),
@@ -3705,7 +4138,7 @@ class _EntrySheetState extends State<EntrySheet> {
     ),
     focusedBorder: OutlineInputBorder(
       borderRadius: BorderRadius.circular(13),
-      borderSide: const BorderSide(color: purple),
+      borderSide: BorderSide(color: Theme.of(context).colorScheme.primary),
     ),
   );
 
@@ -3722,19 +4155,23 @@ class _EntrySheetState extends State<EntrySheet> {
           data: theme.copyWith(
             datePickerTheme: theme.datePickerTheme.copyWith(
               dayForegroundColor: WidgetStateProperty.resolveWith(
-                (states) =>
-                    states.contains(WidgetState.selected) ? Colors.white : null,
+                (states) => states.contains(WidgetState.selected)
+                    ? theme.colorScheme.onPrimary
+                    : null,
               ),
               dayBackgroundColor: WidgetStateProperty.resolveWith(
-                (states) =>
-                    states.contains(WidgetState.selected) ? green : null,
+                (states) => states.contains(WidgetState.selected)
+                    ? theme.colorScheme.primary
+                    : null,
               ),
               dayOverlayColor: const WidgetStatePropertyAll(Colors.transparent),
-              todayForegroundColor: const WidgetStatePropertyAll(green),
+              todayForegroundColor: WidgetStatePropertyAll(
+                theme.colorScheme.primary,
+              ),
               todayBackgroundColor: const WidgetStatePropertyAll(
                 Colors.transparent,
               ),
-              todayBorder: const BorderSide(color: green),
+              todayBorder: BorderSide(color: theme.colorScheme.primary),
             ),
           ),
           child: child!,
@@ -3766,9 +4203,27 @@ class _EntrySheetState extends State<EntrySheet> {
       if (widget.entry == null) {
         data['id'] = await DBHelper.insertTask(data);
       } else {
+        final old = widget.entry!;
+        final unchanged =
+            old['title'] == data['title'] &&
+            (old['amount'] as num).toDouble() == amountValue &&
+            old['category'] == category &&
+            old['type'] == type &&
+            normalizePayment(old['payment_method']?.toString()) == payment &&
+            (_parseCalendarDate(old['date']) == date);
+        if (unchanged) {
+          if (mounted) Navigator.pop(context);
+          return;
+        }
         final id = widget.entry!['id'] as int;
         await DBHelper.updateTask(id, data);
         data['id'] = id;
+      }
+      final render = _saveButtonKey.currentContext?.findRenderObject();
+      if (render is RenderBox && render.hasSize) {
+        data['_saveOrigin'] = render.localToGlobal(
+          render.size.center(Offset.zero),
+        );
       }
       // Only reached when the database write succeeded.
       if (mounted) Navigator.pop(context, data);
@@ -3776,7 +4231,10 @@ class _EntrySheetState extends State<EntrySheet> {
       if (!mounted) return;
       setState(() => saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Save failed: $e'), backgroundColor: red),
+        SnackBar(
+          content: Text('Save failed: $e'),
+          backgroundColor: Theme.of(context).colorScheme.error,
+        ),
       );
     }
   }
@@ -3792,17 +4250,7 @@ class _BudgetDialogState extends State<BudgetDialog> {
   final formKey = GlobalKey<FormState>();
   final amount = TextEditingController();
   String category = 'Food';
-  final categories = [
-    'Food',
-    'Shopping',
-    'Travel',
-    'Health',
-    'Education',
-    'Bills',
-    'Entertainment',
-    'Rent',
-    'Other',
-  ];
+  final categories = expenseCategories;
   @override
   void dispose() {
     amount.dispose();
@@ -3818,22 +4266,20 @@ class _BudgetDialogState extends State<BudgetDialog> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          DropdownButtonFormField<String>(
-            initialValue: category,
-            isExpanded: true,
+          _matchedDropdownField<String>(
+            context: context,
+            value: category,
             menuMaxHeight: math.min(
               280,
               MediaQuery.sizeOf(context).height * .4,
             ),
-            borderRadius: BorderRadius.circular(14),
-            dropdownColor: Colors.white,
-            icon: const Icon(Icons.keyboard_arrow_down_rounded, color: green),
-            style: const TextStyle(
-              color: deepPurple,
+            style: TextStyle(
+              color: _primaryTextColor(context),
               fontSize: 14,
               fontWeight: FontWeight.w600,
             ),
             decoration: _dropdownDecoration(
+              context,
               labelText: 'Category',
               icon: Icons.category,
             ),
@@ -3841,7 +4287,11 @@ class _BudgetDialogState extends State<BudgetDialog> {
                 .map(
                   (v) => DropdownMenuItem(
                     value: v,
-                    child: Text(v, overflow: TextOverflow.ellipsis),
+                    child: Text(
+                      v,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                 )
                 .toList(),
@@ -3930,14 +4380,14 @@ class _GoalDialogState extends State<GoalDialog> {
             );
             if (d != null) setState(() => deadline = d);
           },
-          icon: const Icon(Icons.event, color: green),
+          icon: Icon(Icons.event, color: Theme.of(context).colorScheme.primary),
           label: Text(
             deadline == null
                 ? 'Optional target date'
                 : DateFormat('dd MMM yyyy').format(deadline!),
           ),
           style: TextButton.styleFrom(
-            backgroundColor: pageBg,
+            backgroundColor: _fieldFillColor(context, lightColor: pageBg),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(12),
             ),
@@ -3981,20 +4431,20 @@ class EmptyState extends StatelessWidget {
     padding: const EdgeInsets.symmetric(vertical: 25),
     child: Column(
       children: [
-        Icon(icon, color: purple, size: 39),
+        Icon(icon, color: Theme.of(context).colorScheme.primary, size: 39),
         const SizedBox(height: 9),
         Text(
           title,
-          style: const TextStyle(
+          style: TextStyle(
             fontWeight: FontWeight.bold,
-            color: deepPurple,
+            color: _primaryTextColor(context),
           ),
         ),
         const SizedBox(height: 4),
         Text(
           subtitle,
           textAlign: TextAlign.center,
-          style: const TextStyle(color: Colors.grey, fontSize: 11),
+          style: TextStyle(color: _mutedTextColor(context), fontSize: 11),
         ),
       ],
     ),
