@@ -1,51 +1,93 @@
-# Task Tracker App
-ExpenseFlow is an offline personal finance and task tracker built with Flutter and SQLite.
+# ExpenseFlow – Your Money, In Control
+
+ExpenseFlow is an offline personal finance tracker built using Flutter and SQLite. It helps users manage income, expenses, budgets, savings goals and financial reports through a responsive mobile application.
 
 ## Features
+
 - Secure local login and account creation
 - User-separated transactions, budgets and savings goals
-- Migration of existing records to the first newly created account
-- Income and expense transaction CRUD
-- Search, category/type filters and transaction sorting
-- SQLite persistence and automatic dashboard refresh
+- Income and expense transaction management (CRUD)
+- Search, category filters and transaction sorting
+- Offline SQLite database storage
 - Monthly budgets and spending alerts
 - Savings goals and contributions
-- Daily, weekly, monthly, yearly and custom-range financial reports
-- Branded PDF and three-sheet Excel exports from saved transaction data
-- Profile editing, local profile photos, currency and theme preferences
-- Home, Transactions, Reports and Profile navigation
-- Monthly comparison, six-month spending trends and recent activity
-- Responsive anchored popup selectors
-- Piggy-bank income and wallet cash-flying transaction feedback
-- Offline use on Android
+- Daily, weekly, monthly, yearly and custom financial reports
+- PDF and Excel report exports
+- Profile editing and local profile photos
+- Currency and light/dark theme preferences
+- Monthly comparison and six-month spending trends
+- Responsive interface and interactive selectors
+- Piggy-bank income and wallet cash-flying animations
+- Offline Android support
 
-Profile preferences use an additive SQLite migration, and existing
-transactions are retained.
+## Technologies Used
 
-## Development
+- Flutter
+- Dart
+- SQLite
+- Sqflite
+- PDF and Excel export libraries
+
+## Requirements
+
+- Flutter SDK
+- Dart SDK
+- Android Studio or VS Code
+- Android SDK
+
+## Installation and Setup
+
+1. Clone the repository:
+
+   ```bash
+   git clone https://github.com/S-SWAMINATHAN/EGS_DTC.git
+   ```
+
+2. Open the project folder:
+
+   ```bash
+   cd EGS_DTC
+   ```
+
+3. Install dependencies:
+
+   ```bash
+   flutter pub get
+   ```
+
+4. Run the application:
+
+   ```bash
+   flutter run
+   ```
+
+## Build APK
+
+To generate a release APK:
+
 ```bash
-flutter clean
-flutter pub get
-flutter analyze
-flutter test
 flutter build apk --release
 ```
 
-The release APK is generated at:
+APK output location:
 
 `build/app/outputs/flutter-apk/app-release.apk`
 
-A copy is available at:
+A release copy is available at:
 
 `release/app-release.apk`
 
-PDF export opens the Android print/save interface. Excel and combined report
-exports open the native share sheet so the user can save or send the generated
-files.
+## Reports and Exports
 
-## Release submission
-1. Review changes with `git diff --stat`.
-2. Commit with `git add .` and `git commit -m "Complete ExpenseFlow release"`.
-3. Push with `git push origin <your-existing-branch>`.
-4. Attach `release/app-release.apk` to your internship submission or GitHub release.
-5. Add screenshots and a short screen recording showing transaction CRUD, reports, budgets, savings, and animations.
+- PDF reports open the Android print/save interface.
+- Excel and combined reports use the native sharing interface.
+
+## GitHub Repository
+
+[ExpenseFlow – EGS_DTC](https://github.com/S-SWAMINATHAN/EGS_DTC/tree/alpha)
+
+## Release Submission
+
+The release APK is available in the `release` folder.
+
+The repository includes the Flutter source code, project configuration, README documentation and test files.
