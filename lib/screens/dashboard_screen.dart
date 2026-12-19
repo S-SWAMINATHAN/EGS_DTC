@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:confetti/confetti.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
@@ -11,6 +13,7 @@ import '../core/app_spacing.dart';
 import '../core/app_text_styles.dart';
 import '../core/badges.dart';
 import '../core/quick_add_parser.dart';
+import '../core/report_service.dart';
 import '../core/responsive.dart';
 import '../models/entry.dart';
 import '../providers/auth_provider.dart';
@@ -46,7 +49,8 @@ String _dayLabel(DateTime d) {
 }
 
 class DashboardScreen extends StatefulWidget {
-  const DashboardScreen({super.key});
+  final VoidCallback? onReport;
+  const DashboardScreen({super.key, this.onReport});
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -72,16 +76,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _quickAdd() async {
     final provider = context.read<EntryProvider>();
     final messenger = ScaffoldMessenger.of(context);
-    final entry = QuickAddParser.parse(
+    final result = QuickAddParser.parseDetailed(
       _quick.text,
       defaultType: _filter == 'Work' ? 'Work' : 'Home',
     );
+    final entry = result.entry;
     if (entry == null) {
       messenger
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(
-          content: Text('Include an amount, e.g. "lunch 120"'),
-        ));
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              result.error ?? 'Include an amount, e.g. "lunch 120"',
+            ),
+          ),
+        );
       return;
     }
     try {
@@ -93,13 +102,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (!mounted) return;
     _quick.clear();
     FocusScope.of(context).unfocus();
+    // Jump to the month of the new entry so it is visible straight away.
+    setState(() {
+      _month = DateTime(entry.date.year, entry.date.month);
+      _search.clear();
+      _query = '';
+    });
     messenger
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        content: Text(
-          'Added ${entry.title}  ${_money.format(entry.amount)}  •  ${entry.category}  •  ${entry.type}',
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            'Added ${entry.title} ${_money.format(entry.amount)} • ${entry.category} • ${entry.type} • ${_dayLabel(entry.date)}',
+          ),
         ),
-      ));
+      );
   }
 
   List<Object> _rows(List<Entry> list) {
@@ -124,7 +141,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final now = DateTime.now();
     final isCurrentMonth = _month.year == now.year && _month.month == now.month;
     final monthEntries = p.entries
-        .where((e) => e.date.year == _month.year && e.date.month == _month.month)
+        .where(
+          (e) => e.date.year == _month.year && e.date.month == _month.month,
+        )
         .toList();
     final scoped = type == null
         ? monthEntries
@@ -133,10 +152,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final list = q.isEmpty
         ? scoped
         : scoped
-        .where((e) =>
-    e.title.toLowerCase().contains(q) ||
-        e.category.toLowerCase().contains(q))
-        .toList();
+              .where(
+                (e) =>
+                    e.title.toLowerCase().contains(q) ||
+                    e.category.toLowerCase().contains(q),
+              )
+              .toList();
     final typeEntries = type == null ? p.entries : p.byType(type);
     double sumOf(Iterable<Entry> l) => l.fold(0.0, (a, e) => a + e.amount);
     final totals = <String, double>{};
@@ -147,9 +168,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
     // Celebrate when a new badge unlocks (not on first load).
     if (!p.loading) {
-      final unlocked = badgeList(p.entries, p.budget, p.monthSpent)
-          .where((b) => b.$3)
-          .length;
+      final unlocked = badgeList(
+        p.entries,
+        p.budget,
+        p.monthSpent,
+      ).where((b) => b.$3).length;
       if (_prevUnlocked != null && unlocked > _prevUnlocked!) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _confetti.play();
@@ -159,8 +182,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
 
     final pad = Responsive.pagePadding(context);
-    final name =
-    user.isEmpty ? '' : user[0].toUpperCase() + user.substring(1);
+    final name = user.isEmpty ? '' : user[0].toUpperCase() + user.substring(1);
 
     return Scaffold(
       floatingActionButton: FloatingActionButton.extended(
@@ -169,8 +191,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
         onPressed: () => Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) =>
-                EntryFormScreen(initialType: _filter == 'Work' ? 'Work' : 'Home'),
+            builder: (_) => EntryFormScreen(
+              initialType: _filter == 'Work' ? 'Work' : 'Home',
+            ),
           ),
         ),
       ),
@@ -187,7 +210,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       padding: EdgeInsets.fromLTRB(pad, AppSpacing.md, pad, 0),
                       sliver: SliverList(
                         delegate: SliverChildListDelegate([
-                          _Header(greeting: _greeting(), name: name),
+                          _Header(
+                            greeting: _greeting(),
+                            name: name,
+                            onReport:
+                                widget.onReport ??
+                                () => downloadMonthlyReport(context, _month),
+                          ),
                           const SizedBox(height: AppSpacing.sm),
                           _MonthBar(
                             month: _month,
@@ -199,8 +228,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ? 'Total spending'
                                 : '$_filter spending',
                             total: sumOf(scoped),
-                            home: sumOf(monthEntries.where((e) => e.type == 'Home')),
-                            work: sumOf(monthEntries.where((e) => e.type == 'Work')),
+                            home: sumOf(
+                              monthEntries.where((e) => e.type == 'Home'),
+                            ),
+                            work: sumOf(
+                              monthEntries.where((e) => e.type == 'Work'),
+                            ),
                             count: scoped.length,
                           ),
                           const SizedBox(height: AppSpacing.md),
@@ -212,15 +245,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ),
                             const SizedBox(height: AppSpacing.md),
                             _MoodPet(spent: p.monthSpent, budget: p.budget),
-                            const SizedBox(height: AppSpacing.md),
-                            _StreakCard(
-                              entries: p.entries,
-                              budget: p.budget,
-                              monthSpent: p.monthSpent,
-                            ),
                             if (p.entries.isNotEmpty) ...[
                               const SizedBox(height: AppSpacing.md),
-                              _InsightsCard(entries: p.entries, budget: p.budget),
+                              _InsightsCard(
+                                entries: p.entries,
+                                budget: p.budget,
+                              ),
                             ],
                           ],
                           const SizedBox(height: AppSpacing.md),
@@ -245,12 +275,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 suffixIcon: _query.isEmpty
                                     ? null
                                     : IconButton(
-                                  icon: const Icon(Icons.close_rounded),
-                                  onPressed: () {
-                                    _search.clear();
-                                    setState(() => _query = '');
-                                  },
-                                ),
+                                        icon: const Icon(Icons.close_rounded),
+                                        onPressed: () {
+                                          _search.clear();
+                                          setState(() => _query = '');
+                                        },
+                                      ),
                               ),
                             ),
                             const SizedBox(height: AppSpacing.md),
@@ -258,7 +288,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           if (rows.isNotEmpty)
                             const Padding(
                               padding: EdgeInsets.only(bottom: AppSpacing.xs),
-                              child: Text('Expenses', style: AppTextStyles.title),
+                              child: Text(
+                                'Expenses',
+                                style: AppTextStyles.title,
+                              ),
                             ),
                         ]),
                       ),
@@ -273,21 +306,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                       )
                     else if (rows.isEmpty)
-                        SliverToBoxAdapter(child: _EmptyState(filter: _filter))
-                      else
-                        SliverPadding(
-                          padding: EdgeInsets.fromLTRB(pad, 0, pad, 100),
-                          sliver: SliverList(
-                            delegate: SliverChildBuilderDelegate(
-                                  (context, i) {
-                                final r = rows[i];
-                                if (r is String) return _DayHeader(label: r);
-                                return _EntryTile(entry: r as Entry, index: i);
-                              },
-                              childCount: rows.length,
-                            ),
-                          ),
+                      SliverToBoxAdapter(child: _EmptyState(filter: _filter))
+                    else
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(pad, 0, pad, 0),
+                        sliver: SliverList(
+                          delegate: SliverChildBuilderDelegate((context, i) {
+                            final r = rows[i];
+                            if (r is String) return _DayHeader(label: r);
+                            return _EntryTile(entry: r as Entry, index: i);
+                          }, childCount: rows.length),
                         ),
+                      ),
+                    SliverPadding(
+                      padding: const EdgeInsets.only(bottom: 100),
+                      sliver: SliverToBoxAdapter(child: SizedBox.shrink()),
+                    ),
                   ],
                 ),
               ),
@@ -301,13 +335,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               shouldLoop: false,
               numberOfParticles: 25,
               gravity: 0.25,
-              colors: [
-                context.accent,
-                AppColors.secondary,
-                AppColors.warning,
-                Color(0xFFEC4899),
-                Color(0xFF0EA5E9),
-              ],
+              colors: AppColors.chartColors(Theme.of(context).colorScheme),
             ),
           ),
         ],
@@ -319,7 +347,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
 class _Header extends StatelessWidget {
   final String greeting;
   final String name;
-  const _Header({required this.greeting, required this.name});
+  final VoidCallback onReport;
+  const _Header({
+    required this.greeting,
+    required this.name,
+    required this.onReport,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -329,28 +362,30 @@ class _Header extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('$greeting 👋', style: AppTextStyles.subtitle),
+              Text(greeting, style: AppTextStyles.subtitleOf(context)),
               const SizedBox(height: 2),
-              Text(name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppTextStyles.headline.copyWith(fontSize: 26)),
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyles.headline.copyWith(fontSize: 26),
+              ),
             ],
           ),
         ),
-        IconButton.filledTonal(
-          tooltip: 'Appearance',
-          icon: const Icon(Icons.palette_rounded),
-          onPressed: () => showThemeSheet(context),
-        ),
-        const SizedBox(width: AppSpacing.sm),
-        IconButton.filledTonal(
+        IconButton(
           tooltip: 'Category summary',
           icon: const Icon(Icons.pie_chart_rounded),
           onPressed: () => Navigator.push(
             context,
             MaterialPageRoute(builder: (_) => const CategorySummaryScreen()),
           ),
+        ),
+        const SizedBox(width: AppSpacing.sm),
+        IconButton(
+          tooltip: 'Download monthly report',
+          icon: const Icon(Icons.picture_as_pdf_rounded),
+          onPressed: onReport,
         ),
         const SizedBox(width: AppSpacing.sm),
         PopupMenuButton<String>(
@@ -409,6 +444,16 @@ class _BalanceCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final cardColor = AppColors.isDark(context)
+        ? scheme.primaryContainer
+        : scheme.primary;
+    final cardTextColor = AppColors.isDark(context)
+        ? scheme.onPrimaryContainer
+        : scheme.onPrimary;
+    final workColor = AppColors.isDark(context)
+        ? const Color(0xFF86EFAC)
+        : AppColors.secondary;
     final sum = home + work;
     final homeRatio = sum == 0 ? 0.0 : (home / sum).clamp(0.0, 1.0);
 
@@ -416,11 +461,11 @@ class _BalanceCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
-        gradient: AppColors.heroOf(context),
-        borderRadius: BorderRadius.circular(24),
+        color: cardColor,
+        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
         boxShadow: [
           BoxShadow(
-            color: context.accent.withValues(alpha: 0.35),
+            color: cardColor.withValues(alpha: 0.12),
             blurRadius: 24,
             offset: const Offset(0, 12),
           ),
@@ -432,21 +477,26 @@ class _BalanceCard extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: Text(label,
-                    style: AppTextStyles.subtitle
-                        .copyWith(color: Colors.white70)),
+                child: Text(
+                  label,
+                  style: AppTextStyles.subtitleOf(context)
+                      .copyWith(color: cardTextColor.withValues(alpha: 0.78)),
+                ),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md, vertical: 6),
+                  horizontal: AppSpacing.md,
+                  vertical: 6,
+                ),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.18),
-                  borderRadius: BorderRadius.circular(20),
+                  color: cardTextColor.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
                 ),
                 child: Text(
                   '$count ${count == 1 ? 'entry' : 'entries'}',
-                  style: AppTextStyles.caption.copyWith(
-                      color: Colors.white, fontWeight: FontWeight.w600),
+                  style: AppTextStyles.captionOf(
+                    context,
+                  ).copyWith(color: cardTextColor, fontWeight: FontWeight.w600),
                 ),
               ),
             ],
@@ -456,12 +506,15 @@ class _BalanceCard extends StatelessWidget {
             tween: Tween(begin: 0, end: total),
             duration: const Duration(milliseconds: 700),
             curve: Curves.easeOutCubic,
-            builder: (_, v, __) => FittedBox(
+            builder: (_, v, _) => FittedBox(
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerLeft,
               child: Text(
                 _money.format(v),
-                style: AppTextStyles.amount.copyWith(fontSize: 36),
+                style: AppTextStyles.amount.copyWith(
+                  fontSize: 36,
+                  color: cardTextColor,
+                ),
               ),
             ),
           ),
@@ -470,25 +523,33 @@ class _BalanceCard extends StatelessWidget {
             borderRadius: BorderRadius.circular(8),
             child: Container(
               height: 8,
-              color: AppColors.secondary.withValues(alpha: 0.9),
+              color: workColor,
               child: FractionallySizedBox(
                 alignment: Alignment.centerLeft,
                 widthFactor: homeRatio,
-                child: Container(color: Colors.white),
+                child: Container(color: cardTextColor),
               ),
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
-          Row(
-            children: [
-              _Legend(
-                  color: Colors.white,
-                  text: 'Home  ${_money.format(home)}'),
-              const Spacer(),
-              _Legend(
-                  color: AppColors.secondary,
-                  text: 'Work  ${_money.format(work)}'),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final narrow = constraints.maxWidth < 390;
+              final legends = [
+                _Legend(
+                  color: cardTextColor,
+                  text: 'Home  ${_money.format(home)}',
+                ),
+                _Legend(color: workColor, text: 'Work  ${_money.format(work)}'),
+              ];
+              if (narrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [legends[0], const SizedBox(height: 6), legends[1]],
+                );
+              }
+              return Row(children: [legends[0], const Spacer(), legends[1]]);
+            },
           ),
         ],
       ),
@@ -512,8 +573,16 @@ class _Legend extends StatelessWidget {
           decoration: BoxDecoration(color: color, shape: BoxShape.circle),
         ),
         const SizedBox(width: 6),
-        Text(text,
-            style: AppTextStyles.caption.copyWith(color: Colors.white70)),
+        Text(
+          text,
+          style: AppTextStyles.captionOf(context).copyWith(
+            color:
+                (AppColors.isDark(context)
+                        ? Theme.of(context).colorScheme.onPrimaryContainer
+                        : Theme.of(context).colorScheme.onPrimary)
+                    .withValues(alpha: 0.78),
+          ),
+        ),
       ],
     );
   }
@@ -532,16 +601,18 @@ class _FilterPills extends StatelessWidget {
       ('Work', Icons.work_rounded),
     ];
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: AppColors.surfaceOf(context),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
         border: Border.all(color: AppColors.borderOf(context)),
       ),
       child: Row(
         children: [
           for (final it in items)
             Expanded(
+              flex: 1,
               child: GestureDetector(
                 onTap: () => onChanged(it.$1),
                 child: AnimatedContainer(
@@ -550,26 +621,34 @@ class _FilterPills extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(vertical: 10),
                   decoration: BoxDecoration(
                     color: value == it.$1
-                        ? context.accent
+                        ? (AppColors.isDark(context)
+                              ? Theme.of(context).colorScheme.primary
+                              : Theme.of(context).colorScheme.secondary)
                         : Colors.transparent,
                     borderRadius: BorderRadius.circular(14),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(it.$2,
-                          size: 18,
-                          color: value == it.$1
-                              ? Colors.white
-                              : AppColors.textSecondary),
+                      Icon(
+                        it.$2,
+                        size: 20,
+                        color: value == it.$1
+                            ? (AppColors.isDark(context)
+                                  ? Theme.of(context).colorScheme.onPrimary
+                                  : Theme.of(context).colorScheme.onSecondary)
+                            : AppColors.textSecondaryOf(context),
+                      ),
                       const SizedBox(width: 6),
                       Text(
                         it.$1,
                         style: TextStyle(
                           fontWeight: FontWeight.w600,
                           color: value == it.$1
-                              ? Colors.white
-                              : AppColors.textSecondary,
+                              ? (AppColors.isDark(context)
+                                    ? Theme.of(context).colorScheme.onPrimary
+                                    : Theme.of(context).colorScheme.onSecondary)
+                              : AppColors.textSecondaryOf(context),
                         ),
                       ),
                     ],
@@ -602,10 +681,12 @@ class _ChartCardState extends State<_ChartCard> {
     return List.generate(7, (i) {
       final day = today.subtract(Duration(days: 6 - i));
       return widget.entries
-          .where((e) =>
-      e.date.year == day.year &&
-          e.date.month == day.month &&
-          e.date.day == day.day)
+          .where(
+            (e) =>
+                e.date.year == day.year &&
+                e.date.month == day.month &&
+                e.date.day == day.day,
+          )
           .fold(0.0, (a, e) => a + e.amount);
     });
   }
@@ -616,20 +697,18 @@ class _ChartCardState extends State<_ChartCard> {
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: AppColors.surfaceOf(context),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
         border: Border.all(color: AppColors.borderOf(context)),
       ),
       child: Column(
         children: [
-          Row(
-            children: [
-              const Expanded(
-                child: Text('Spending insights', style: AppTextStyles.title),
-              ),
-              SegmentedButton<int>(
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final selector = SegmentedButton<int>(
                 showSelectedIcon: false,
                 style: SegmentedButton.styleFrom(
                   visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
                 ),
                 segments: const [
                   ButtonSegment(value: 0, label: Text('Category')),
@@ -640,8 +719,29 @@ class _ChartCardState extends State<_ChartCard> {
                   _mode = s.first;
                   _touched = -1;
                 }),
-              ),
-            ],
+              );
+              if (constraints.maxWidth < 480) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Spending insights', style: AppTextStyles.title),
+                    const SizedBox(height: AppSpacing.sm),
+                    SizedBox(width: double.infinity, child: selector),
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Spending insights',
+                      style: AppTextStyles.title,
+                    ),
+                  ),
+                  selector,
+                ],
+              );
+            },
           ),
           const SizedBox(height: AppSpacing.md),
           AnimatedSwitcher(
@@ -678,11 +778,13 @@ class _ChartCardState extends State<_ChartCard> {
                 PieChartData(
                   sectionsSpace: 3,
                   centerSpaceRadius: 46,
+                  centerSpaceColor: AppColors.surfaceOf(context),
                   pieTouchData: PieTouchData(
                     touchCallback: (event, resp) {
-                      final i = (!event.isInterestedForInteractions ||
-                          resp == null ||
-                          resp.touchedSection == null)
+                      final i =
+                          (!event.isInterestedForInteractions ||
+                              resp == null ||
+                              resp.touchedSection == null)
                           ? -1
                           : resp.touchedSection!.touchedSectionIndex;
                       if (i != _touched) setState(() => _touched = i);
@@ -692,7 +794,9 @@ class _ChartCardState extends State<_ChartCard> {
                     for (var i = 0; i < keys.length; i++)
                       PieChartSectionData(
                         value: totals[keys[i]]!,
-                        color: AppColors.forCategory(keys[i]),
+                        color: AppColors.chartColors(
+                          Theme.of(context).colorScheme,
+                        )[i % 6],
                         radius: i == _touched ? 26 : 20,
                         showTitle: false,
                       ),
@@ -704,7 +808,7 @@ class _ChartCardState extends State<_ChartCard> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(centerLabel, style: AppTextStyles.caption),
+                    Text(centerLabel, style: AppTextStyles.captionOf(context)),
                     FittedBox(
                       fit: BoxFit.scaleDown,
                       child: Text(
@@ -722,7 +826,7 @@ class _ChartCardState extends State<_ChartCard> {
         Expanded(
           child: Column(
             children: [
-              for (final k in keys.take(5))
+              for (final entry in keys.take(5).indexed)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 3),
                   child: Row(
@@ -731,20 +835,24 @@ class _ChartCardState extends State<_ChartCard> {
                         width: 10,
                         height: 10,
                         decoration: BoxDecoration(
-                          color: AppColors.forCategory(k),
+                          color: AppColors.chartColors(
+                            Theme.of(context).colorScheme,
+                          )[entry.$1 % 6],
                           shape: BoxShape.circle,
                         ),
                       ),
                       const SizedBox(width: 8),
                       Expanded(
-                        child: Text(k,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTextStyles.body),
+                        child: Text(
+                          entry.$2,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyles.body,
+                        ),
                       ),
                       Text(
-                        '${(totals[k]! / sum * 100).toStringAsFixed(0)}%',
-                        style: AppTextStyles.caption
+                        '${(totals[entry.$2]! / sum * 100).toStringAsFixed(0)}%',
+                        style: AppTextStyles.captionOf(context)
                             .copyWith(fontWeight: FontWeight.w600),
                       ),
                     ],
@@ -775,22 +883,26 @@ class _ChartCardState extends State<_ChartCard> {
           borderData: FlBorderData(show: false),
           titlesData: FlTitlesData(
             leftTitles: const AxisTitles(
-                sideTitles: SideTitles(showTitles: false)),
+              sideTitles: SideTitles(showTitles: false),
+            ),
             topTitles: const AxisTitles(
-                sideTitles: SideTitles(showTitles: false)),
+              sideTitles: SideTitles(showTitles: false),
+            ),
             rightTitles: const AxisTitles(
-                sideTitles: SideTitles(showTitles: false)),
+              sideTitles: SideTitles(showTitles: false),
+            ),
             bottomTitles: AxisTitles(
               sideTitles: SideTitles(
                 showTitles: true,
                 reservedSize: 28,
                 getTitlesWidget: (value, meta) {
-                  final day =
-                  now.subtract(Duration(days: 6 - value.toInt()));
+                  final day = now.subtract(Duration(days: 6 - value.toInt()));
                   return Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: Text(dayFmt.format(day),
-                        style: AppTextStyles.caption),
+                    child: Text(
+                      dayFmt.format(day),
+                      style: AppTextStyles.captionOf(context),
+                    ),
                   );
                 },
               ),
@@ -800,10 +912,11 @@ class _ChartCardState extends State<_ChartCard> {
             touchTooltipData: BarTouchTooltipData(
               getTooltipItem: (group, gi, rod, ri) => BarTooltipItem(
                 _money.format(rod.toY),
-                const TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 12),
+                TextStyle(
+                  color: Theme.of(context).colorScheme.onSurface,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 12,
+                ),
               ),
             ),
           ),
@@ -815,7 +928,9 @@ class _ChartCardState extends State<_ChartCard> {
                   BarChartRodData(
                     toY: data[i],
                     width: 18,
-                    color: i == 6 ? context.accent : context.accent.withValues(alpha: 0.35),
+                    color: i == 6
+                        ? context.accent
+                        : context.accent.withValues(alpha: 0.35),
                     borderRadius: BorderRadius.circular(6),
                   ),
                 ],
@@ -837,7 +952,8 @@ class _DayHeader extends StatelessWidget {
       padding: const EdgeInsets.only(top: AppSpacing.md, bottom: AppSpacing.xs),
       child: Text(
         label,
-        style: AppTextStyles.subtitle.copyWith(fontWeight: FontWeight.w700),
+        style: AppTextStyles.subtitleOf(context)
+            .copyWith(fontWeight: FontWeight.w700),
       ),
     );
   }
@@ -868,8 +984,10 @@ class _EntryTile extends StatelessWidget {
           ),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Delete',
-                style: TextStyle(color: AppColors.expense)),
+            child: Text(
+              'Delete',
+              style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+            ),
           ),
         ],
       ),
@@ -879,8 +997,8 @@ class _EntryTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = AppColors.forCategory(entry.category);
-    final radius = BorderRadius.circular(18);
+    final color = context.accent;
+    final radius = BorderRadius.circular(AppSpacing.cardRadius);
     final delay = (index > 10 ? 10 : index) * 40;
 
     return TweenAnimationBuilder<double>(
@@ -889,7 +1007,10 @@ class _EntryTile extends StatelessWidget {
       curve: Curves.easeOut,
       builder: (context, v, child) => Opacity(
         opacity: v,
-        child: Transform.translate(offset: Offset(0, 16 * (1 - v)), child: child),
+        child: Transform.translate(
+          offset: Offset(0, 16 * (1 - v)),
+          child: child,
+        ),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
@@ -900,25 +1021,33 @@ class _EntryTile extends StatelessWidget {
           background: Container(
             alignment: Alignment.centerRight,
             padding: const EdgeInsets.only(right: AppSpacing.lg),
-            decoration:
-            BoxDecoration(color: AppColors.expense, borderRadius: radius),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.error,
+              borderRadius: radius,
+            ),
             child: const Icon(Icons.delete_rounded, color: Colors.white),
           ),
           onDismissed: (_) {
             final provider = context.read<EntryProvider>();
             final messenger = ScaffoldMessenger.of(context);
             provider.remove(entry.id!);
-            messenger
-              ..hideCurrentSnackBar()
-              ..showSnackBar(
-                SnackBar(
-                  content: Text('"${entry.title}" deleted'),
-                  action: SnackBarAction(
-                    label: 'UNDO',
-                    onPressed: () => provider.add(entry),
-                  ),
+            messenger.hideCurrentSnackBar();
+            ScaffoldMessenger.of(context).clearSnackBars();
+            final snackBar = messenger.showSnackBar(
+              SnackBar(
+                content: Text('"${entry.title}" deleted'),
+                duration: const Duration(seconds: 2),
+                action: SnackBarAction(
+                  label: 'UNDO',
+                  onPressed: () => provider.add(entry),
                 ),
-              );
+              ),
+            );
+            final dismissalTimer = Timer(
+              const Duration(seconds: 2),
+              snackBar.close,
+            );
+            unawaited(snackBar.closed.then((_) => dismissalTimer.cancel()));
           },
           child: Material(
             color: AppColors.surfaceOf(context),
@@ -934,15 +1063,13 @@ class _EntryTile extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    Container(
+                    SizedBox(
                       width: 46,
                       height: 46,
-                      decoration: BoxDecoration(
-                        color: color.withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(14),
+                      child: Icon(
+                        AppCategories.icon(entry.category),
+                        color: color,
                       ),
-                      child: Icon(AppCategories.icon(entry.category),
-                          color: color),
                     ),
                     const SizedBox(width: AppSpacing.md),
                     Expanded(
@@ -962,8 +1089,8 @@ class _EntryTile extends StatelessWidget {
                                 entry.type == 'Work'
                                     ? Icons.work_rounded
                                     : Icons.home_rounded,
-                                size: 13,
-                                color: AppColors.textSecondary,
+                                size: 20,
+                                color: AppColors.textSecondaryOf(context),
                               ),
                               const SizedBox(width: 4),
                               Flexible(
@@ -971,7 +1098,7 @@ class _EntryTile extends StatelessWidget {
                                   '${entry.type} • ${entry.category}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: AppTextStyles.caption,
+                                  style: AppTextStyles.captionOf(context),
                                 ),
                               ),
                             ],
@@ -988,7 +1115,10 @@ class _EntryTile extends StatelessWidget {
                         child: Text(
                           '- ${_money.format(entry.amount)}',
                           style: AppTextStyles.title.copyWith(
-                              fontSize: 15, color: AppColors.expense),
+                            fontSize: 15,
+                            color: Theme.of(context).colorScheme.error,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ),
                     ),
@@ -1020,8 +1150,11 @@ class _EmptyState extends StatelessWidget {
               color: context.accent.withValues(alpha: 0.1),
               shape: BoxShape.circle,
             ),
-            child: Icon(Icons.receipt_long_rounded,
-                size: 44, color: context.accent),
+            child: Icon(
+              Icons.receipt_long_rounded,
+              size: 44,
+              color: context.accent,
+            ),
           ),
           const SizedBox(height: AppSpacing.md),
           Text(
@@ -1029,10 +1162,10 @@ class _EmptyState extends StatelessWidget {
             style: AppTextStyles.title,
           ),
           const SizedBox(height: AppSpacing.xs),
-          const Text(
+          Text(
             'Tap "Add expense" to create your first entry.',
             textAlign: TextAlign.center,
-            style: AppTextStyles.subtitle,
+            style: AppTextStyles.subtitleOf(context),
           ),
         ],
       ),
@@ -1063,8 +1196,11 @@ class _ErrorState extends StatelessWidget {
       padding: const EdgeInsets.all(AppSpacing.xl),
       child: Column(
         children: [
-          const Icon(Icons.error_outline_rounded,
-              size: 56, color: AppColors.expense),
+          Icon(
+            Icons.error_outline_rounded,
+            size: 56,
+            color: Theme.of(context).colorScheme.error,
+          ),
           const SizedBox(height: AppSpacing.md),
           Text(message, style: AppTextStyles.title),
           const SizedBox(height: AppSpacing.md),
@@ -1078,7 +1214,6 @@ class _ErrorState extends StatelessWidget {
     );
   }
 }
-
 
 // ---------------------------------------------------------------------------
 // Budget
@@ -1106,8 +1241,10 @@ Future<void> _editBudget(BuildContext context, EntryProvider p) async {
         if (p.budget > 0)
           TextButton(
             onPressed: () => Navigator.pop(ctx, 0.0),
-            child: const Text('Remove',
-                style: TextStyle(color: AppColors.expense)),
+            child: Text(
+              'Remove',
+              style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+            ),
           ),
         TextButton(
           onPressed: () => Navigator.pop(ctx),
@@ -1144,40 +1281,42 @@ class _BudgetCard extends StatelessWidget {
     if (budget <= 0) {
       return InkWell(
         onTap: onEdit,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
         child: Container(
           padding: const EdgeInsets.all(AppSpacing.md),
           decoration: BoxDecoration(
             color: AppColors.surfaceOf(context),
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
             border: Border.all(color: AppColors.borderOf(context)),
           ),
           child: Row(
             children: [
-              Container(
+              SizedBox(
                 width: 46,
                 height: 46,
-                decoration: BoxDecoration(
-                  color: AppColors.secondary.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(14),
+                child: Icon(
+                  Icons.savings_rounded,
+                  color: Theme.of(context).colorScheme.secondary,
                 ),
-                child: const Icon(Icons.savings_rounded,
-                    color: AppColors.secondary),
               ),
               const SizedBox(width: AppSpacing.md),
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('Set a monthly budget', style: AppTextStyles.title),
                     SizedBox(height: 2),
-                    Text('Track your spending against a limit.',
-                        style: AppTextStyles.caption),
+                    Text(
+                      'Track your spending against a limit.',
+                      style: AppTextStyles.captionOf(context),
+                    ),
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right_rounded,
-                  color: AppColors.textSecondary),
+              Icon(
+                Icons.chevron_right_rounded,
+                color: AppColors.textSecondaryOf(context),
+              ),
             ],
           ),
         ),
@@ -1186,14 +1325,16 @@ class _BudgetCard extends StatelessWidget {
 
     final ratio = spent / budget;
     final over = spent > budget;
-    final Color color = ratio >= 1
-        ? AppColors.expense
-        : ratio >= 0.8
-        ? AppColors.warning
-        : AppColors.secondary;
+    final isDark = AppColors.isDark(context);
+    final nearLimit = isDark ? ratio >= 0.8 : ratio > 0.75;
+    final Color color = isDark
+        ? (ratio >= 1
+              ? Theme.of(context).colorScheme.error
+              : Theme.of(context).colorScheme.secondary)
+        : (ratio > 0.75 ? AppColors.warningAmber : AppColors.secondary);
     final String message = over
         ? 'Over budget by ${_money.format(spent - budget)}'
-        : ratio >= 0.8
+        : nearLimit
         ? 'Careful! Only ${_money.format(budget - spent)} left'
         : '${_money.format(budget - spent)} left this month';
 
@@ -1201,9 +1342,11 @@ class _BudgetCard extends StatelessWidget {
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: AppColors.surfaceOf(context),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
         border: Border.all(
-          color: ratio >= 0.8 ? color.withValues(alpha: 0.6) : AppColors.borderOf(context),
+          color: nearLimit
+              ? color.withValues(alpha: 0.6)
+              : AppColors.borderOf(context),
         ),
       ),
       child: Column(
@@ -1233,7 +1376,9 @@ class _BudgetCard extends StatelessWidget {
                 value: v,
                 minHeight: 12,
                 color: color,
-                backgroundColor: color.withValues(alpha: 0.14),
+                backgroundColor: isDark
+                    ? Theme.of(context).colorScheme.surfaceContainerHighest
+                    : AppColors.border,
               ),
             ),
           ),
@@ -1243,12 +1388,14 @@ class _BudgetCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   '${_money.format(spent)} of ${_money.format(budget)}',
-                  style: AppTextStyles.caption,
+                  style: AppTextStyles.captionOf(context),
                 ),
               ),
-              Text('${(ratio * 100).toStringAsFixed(0)}%',
-                  style: AppTextStyles.caption.copyWith(
-                      fontWeight: FontWeight.w700, color: color)),
+              Text(
+                '${(ratio * 100).toStringAsFixed(0)}%',
+                style: AppTextStyles.captionOf(context)
+                    .copyWith(fontWeight: FontWeight.w700, color: color),
+              ),
             ],
           ),
           const SizedBox(height: 6),
@@ -1258,13 +1405,16 @@ class _BudgetCard extends StatelessWidget {
                 over
                     ? Icons.warning_amber_rounded
                     : Icons.check_circle_outline_rounded,
-                size: 18,
+                size: 20,
                 color: color,
               ),
               const SizedBox(width: 6),
               Expanded(
-                child: Text(message,
-                    style: AppTextStyles.subtitle.copyWith(color: color)),
+                child: Text(
+                  message,
+                  style: AppTextStyles.subtitleOf(context)
+                      .copyWith(color: color),
+                ),
               ),
             ],
           ),
@@ -1294,8 +1444,8 @@ List<(IconData, String)> _buildInsights(List<Entry> all, double budget) {
     final todayTotal = sum(all.where((e) => day(e) == today));
     final avg = monthTotal / now.day;
     out.add((
-    Icons.today_rounded,
-    'Today ${_money.format(todayTotal)}  •  daily average ${_money.format(avg)}',
+      Icons.today_rounded,
+      'Today ${_money.format(todayTotal)}  •  daily average ${_money.format(avg)}',
     ));
 
     final cat = <String, double>{};
@@ -1305,58 +1455,68 @@ List<(IconData, String)> _buildInsights(List<Entry> all, double budget) {
     final top = cat.entries.reduce((a, b) => a.value >= b.value ? a : b);
     final pct = (top.value / monthTotal * 100).toStringAsFixed(0);
     out.add((
-    AppCategories.icon(top.key),
-    '${top.key} is your top category this month ($pct%)',
+      AppCategories.icon(top.key),
+      '${top.key} is your top category this month ($pct%)',
     ));
 
     // --- Smart advice ---
     final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
     final projected = monthTotal / now.day * daysInMonth;
     if (budget > 0) {
-      out.add(projected > budget
-          ? (
-      Icons.insights_rounded,
-      'At this pace you will spend ${_money.format(projected)} by month end, ${_money.format(projected - budget)} over budget',
-      )
-          : (
-      Icons.insights_rounded,
-      'On track: projected ${_money.format(projected)} of your ${_money.format(budget)} budget',
-      ));
+      out.add(
+        projected > budget
+            ? (
+                Icons.insights_rounded,
+                'At this pace you will spend ${_money.format(projected)} by month end, ${_money.format(projected - budget)} over budget',
+              )
+            : (
+                Icons.insights_rounded,
+                'On track: projected ${_money.format(projected)} of your ${_money.format(budget)} budget',
+              ),
+      );
     } else {
       out.add((
-      Icons.insights_rounded,
-      'Projected month-end spending: ${_money.format(projected)}',
+        Icons.insights_rounded,
+        'Projected month-end spending: ${_money.format(projected)}',
       ));
     }
     final weekend = sum(month.where((e) => e.date.weekday >= 6));
     final weekendPct = weekend / monthTotal * 100;
     if (weekendPct >= 40) {
       out.add((
-      Icons.weekend_rounded,
-      '${weekendPct.toStringAsFixed(0)}% of your spending happens on weekends',
+        Icons.weekend_rounded,
+        '${weekendPct.toStringAsFixed(0)}% of your spending happens on weekends',
       ));
     }
     out.add((
-    Icons.savings_rounded,
-    'Cutting 10% of ${top.key} would save ${_money.format(top.value * 0.1)}',
+      Icons.savings_rounded,
+      'Cutting 10% of ${top.key} would save ${_money.format(top.value * 0.1)}',
     ));
   }
 
-  final thisWeek = sum(all.where((e) {
-    final d = today.difference(day(e)).inDays;
-    return d >= 0 && d < 7;
-  }));
-  final lastWeek = sum(all.where((e) {
-    final d = today.difference(day(e)).inDays;
-    return d >= 7 && d < 14;
-  }));
+  final thisWeek = sum(
+    all.where((e) {
+      final d = today.difference(day(e)).inDays;
+      return d >= 0 && d < 7;
+    }),
+  );
+  final lastWeek = sum(
+    all.where((e) {
+      final d = today.difference(day(e)).inDays;
+      return d >= 7 && d < 14;
+    }),
+  );
   if (lastWeek > 0) {
     final change = (thisWeek - lastWeek) / lastWeek * 100;
     final pct = change.abs().toStringAsFixed(0);
-    out.add(change >= 0
-        ? (Icons.trending_up_rounded, 'Spending is up $pct% vs last week')
-        : (Icons.trending_down_rounded,
-    'Nice! Spending is down $pct% vs last week'));
+    out.add(
+      change >= 0
+          ? (Icons.trending_up_rounded, 'Spending is up $pct% vs last week')
+          : (
+              Icons.trending_down_rounded,
+              'Nice! Spending is down $pct% vs last week',
+            ),
+    );
   }
   return out;
 }
@@ -1370,23 +1530,31 @@ class _InsightsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final items = _buildInsights(entries, budget);
     if (items.isEmpty) return const SizedBox.shrink();
+    final dark = AppColors.isDark(context);
+    final textColor = Theme.of(context).colorScheme.onSurface;
+    final iconColor = dark
+        ? Theme.of(context).colorScheme.secondary
+        : Theme.of(context).colorScheme.primary;
 
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
-        color: context.accent.withValues(alpha: 0.07),
-        borderRadius: BorderRadius.circular(20),
+        color: Theme.of(context).colorScheme.surface,
+        border: Border.all(color: AppColors.borderOf(context)),
+        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(Icons.lightbulb_rounded,
-                  size: 20, color: context.accent),
-              SizedBox(width: 8),
-              Text('Smart insights', style: AppTextStyles.title),
+              Icon(Icons.lightbulb_rounded, size: 20, color: iconColor),
+              const SizedBox(width: 8),
+              Text(
+                'Smart insights',
+                style: AppTextStyles.title.copyWith(color: textColor),
+              ),
             ],
           ),
           const SizedBox(height: AppSpacing.sm),
@@ -1396,9 +1564,14 @@ class _InsightsCard extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(it.$1, size: 18, color: context.accent),
+                  Icon(it.$1, size: 20, color: iconColor),
                   const SizedBox(width: 10),
-                  Expanded(child: Text(it.$2, style: AppTextStyles.body)),
+                  Expanded(
+                    child: Text(
+                      it.$2,
+                      style: AppTextStyles.body.copyWith(color: textColor),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -1407,7 +1580,6 @@ class _InsightsCard extends StatelessWidget {
     );
   }
 }
-
 
 // ---------------------------------------------------------------------------
 // Month picker
@@ -1449,116 +1621,6 @@ class _MonthBar extends StatelessWidget {
 }
 
 // ---------------------------------------------------------------------------
-// Streak and badges
-// ---------------------------------------------------------------------------
-
-class _StreakCard extends StatelessWidget {
-  final List<Entry> entries;
-  final double budget;
-  final double monthSpent;
-  const _StreakCard({
-    required this.entries,
-    required this.budget,
-    required this.monthSpent,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final streak = streakOf(entries);
-    final badges = badgeList(entries, budget, monthSpent);
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceOf(context),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.borderOf(context)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 46,
-                height: 46,
-                decoration: BoxDecoration(
-                  color: AppColors.warning.withValues(alpha: 0.16),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: const Icon(Icons.local_fire_department_rounded,
-                    color: AppColors.warning),
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      streak == 0
-                          ? 'No streak yet'
-                          : '$streak day${streak == 1 ? '' : 's'} streak',
-                      style: AppTextStyles.title,
-                    ),
-                    Text(
-                      streak == 0
-                          ? 'Add an expense today to start one.'
-                          : 'Keep tracking every day!',
-                      style: AppTextStyles.caption,
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.md),
-          Wrap(
-            spacing: AppSpacing.sm,
-            runSpacing: AppSpacing.sm,
-            children: [
-              for (final b in badges)
-                Container(
-                  padding:
-                  const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: b.$3
-                        ? context.accent.withValues(alpha: 0.1)
-                        : AppColors.mutedOf(context),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        b.$3 ? b.$2 : Icons.lock_outline_rounded,
-                        size: 16,
-                        color:
-                        b.$3 ? context.accent : AppColors.textSecondary,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        b.$1,
-                        style: AppTextStyles.caption.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: b.$3
-                              ? context.accent
-                              : AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-
-// ---------------------------------------------------------------------------
 // Mood pet
 // ---------------------------------------------------------------------------
 
@@ -1572,73 +1634,88 @@ class _MoodPet extends StatelessWidget {
     final now = DateTime.now();
     final lastDay = DateTime(now.year, now.month + 1, 0).day;
 
-    String emoji;
+    IconData moodIcon;
     String title;
     String sub;
     Color color;
 
     if (budget <= 0) {
-      emoji = '😊';
-      title = 'Hi, I am Penny!';
-      sub = 'Set a monthly budget and I will keep an eye on you.';
+      moodIcon = Icons.account_balance_wallet_outlined;
+      title = 'Budget Tip';
+      sub = 'Set a monthly budget to track your spending limits.';
       color = context.accent;
     } else {
       final r = spent / budget;
       if (r <= 1 && now.day == lastDay && spent > 0) {
-        emoji = '🥳';
+        moodIcon = Icons.celebration_rounded;
         title = 'Party time!';
         sub = 'You finished the month within budget.';
-        color = AppColors.secondary;
+        color = Theme.of(context).colorScheme.secondary;
       } else if (r < 0.5) {
-        emoji = '😄';
+        moodIcon = Icons.savings_rounded;
         title = 'Super!';
         sub = 'You are saving really well this month.';
-        color = AppColors.secondary;
+        color = Theme.of(context).colorScheme.secondary;
       } else if (r < 0.8) {
-        emoji = '🙂';
+        moodIcon = Icons.check_circle_outline_rounded;
         title = 'Doing fine';
         sub = 'Keep going, you are on track.';
-        color = context.accent;
+        color = AppColors.isDark(context)
+            ? context.accent
+            : AppColors.statusGreen;
       } else if (r < 1) {
-        emoji = '😰';
+        moodIcon = Icons.warning_amber_rounded;
         title = 'Careful!';
         sub = 'Your budget is almost over.';
-        color = AppColors.warning;
+        color = Theme.of(context).colorScheme.secondary;
       } else {
-        emoji = '😭';
+        moodIcon = Icons.warning_amber_rounded;
         title = 'Budget exceeded';
         sub = 'Time to cut back for the rest of the month.';
-        color = AppColors.expense;
+        color = Theme.of(context).colorScheme.error;
       }
     }
 
+    final isDoingFine = title == 'Doing fine';
+    final doingFine = isDoingFine && !AppColors.isDark(context);
+
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(AppSpacing.md),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.09),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
+        color: doingFine
+            ? AppColors.statusBackground
+            : color.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
+        border: Border.all(
+          color: doingFine
+              ? AppColors.statusBorder
+              : color.withValues(alpha: 0.35),
+        ),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 400),
-            transitionBuilder: (child, anim) =>
-                ScaleTransition(scale: anim, child: child),
-            child: Text(
-              emoji,
-              key: ValueKey(emoji),
-              style: const TextStyle(fontSize: 46),
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 400),
+              transitionBuilder: (child, anim) =>
+                  ScaleTransition(scale: anim, child: child),
+              child: Icon(
+                moodIcon,
+                key: ValueKey(moodIcon),
+                size: 20,
+                color: color,
+              ),
             ),
           ),
-          const SizedBox(width: AppSpacing.md),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title,
-                    style: AppTextStyles.title.copyWith(color: color)),
+                Text(title, style: AppTextStyles.title.copyWith(color: color)),
                 const SizedBox(height: 2),
                 Text(sub, style: AppTextStyles.body),
               ],
@@ -1649,7 +1726,6 @@ class _MoodPet extends StatelessWidget {
     );
   }
 }
-
 
 // ---------------------------------------------------------------------------
 // Quick add
@@ -1671,27 +1747,32 @@ class _QuickAddBar extends StatelessWidget {
           onSubmitted: (_) => onSubmit(),
           decoration: InputDecoration(
             hintText: 'Quick add: lunch 120',
-            prefixIcon:
-            const Icon(Icons.bolt_rounded, color: AppColors.warning),
+            prefixIcon: Icon(
+              Icons.bolt_rounded,
+              color: Theme.of(context).colorScheme.secondary,
+            ),
             suffixIcon: IconButton.filled(
               visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.send_rounded, size: 18),
+              style: IconButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.secondary,
+                foregroundColor: Theme.of(context).colorScheme.onPrimary,
+              ),
+              icon: const Icon(Icons.send_rounded, size: 20),
               onPressed: onSubmit,
             ),
           ),
         ),
-        const Padding(
-          padding: EdgeInsets.only(top: 6, left: 4),
+        Padding(
+          padding: const EdgeInsets.only(top: 6, left: 4),
           child: Text(
-            'Try: "bus 40 yesterday", "client lunch 500", "rent 8,000"',
-            style: AppTextStyles.caption,
+            'No date = today. Try: "ice cream 120 14-12-2026", "bus 40 yesterday"',
+            style: AppTextStyles.captionOf(context),
           ),
         ),
       ],
     );
   }
 }
-
 
 // ---------------------------------------------------------------------------
 // Appearance sheet (theme mode + accent colour)
@@ -1704,7 +1785,11 @@ void showThemeSheet(BuildContext context) {
     builder: (sheetContext) => Consumer<ThemeProvider>(
       builder: (ctx, t, child) => Padding(
         padding: const EdgeInsets.fromLTRB(
-            AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.lg),
+          AppSpacing.lg,
+          0,
+          AppSpacing.lg,
+          AppSpacing.lg,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1758,8 +1843,7 @@ void showThemeSheet(BuildContext context) {
                         ),
                       ),
                       child: t.accentIndex == i
-                          ? const Icon(Icons.check_rounded,
-                          color: Colors.white)
+                          ? const Icon(Icons.check_rounded, color: Colors.white)
                           : null,
                     ),
                   ),

@@ -6,6 +6,7 @@ import '../core/app_colors.dart';
 import '../core/app_spacing.dart';
 import '../core/app_text_styles.dart';
 import '../core/badges.dart';
+import '../core/report_service.dart';
 import '../core/responsive.dart';
 import '../providers/auth_provider.dart';
 import '../providers/entry_provider.dart';
@@ -23,15 +24,19 @@ class ProfileScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = AppColors.isDark(context);
+    final profileHeaderColor = isDark
+        ? scheme.primaryContainer
+        : scheme.primary;
+    final profileHeaderText = isDark
+        ? scheme.onPrimaryContainer
+        : scheme.onPrimary;
     final user = context.watch<AuthProvider>().currentUser ?? '';
     final p = context.watch<EntryProvider>();
     final name = user.isEmpty ? '' : user[0].toUpperCase() + user.substring(1);
 
     final entries = p.entries;
-    final days = entries
-        .map((e) => DateTime(e.date.year, e.date.month, e.date.day))
-        .toSet()
-        .length;
     final streak = streakOf(entries);
     final badges = badgeList(entries, p.budget, p.monthSpent);
     final unlocked = badges.where((b) => b.$3).length;
@@ -43,12 +48,13 @@ class ProfileScreen extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.only(bottom: AppSpacing.lg),
           children: [
+            // ---------- Header ----------
             Container(
               width: double.infinity,
               padding: const EdgeInsets.all(AppSpacing.lg),
               decoration: BoxDecoration(
-                gradient: AppColors.heroOf(context),
-                borderRadius: BorderRadius.circular(24),
+                color: profileHeaderColor,
+                borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
               ),
               child: Column(
                 children: [
@@ -60,11 +66,10 @@ class ProfileScreen extends StatelessWidget {
                         Positioned(
                           right: 0,
                           bottom: 0,
-                          child: CircleAvatar(
-                            radius: 14,
-                            backgroundColor: Colors.white,
-                            child: Icon(Icons.edit_rounded,
-                                size: 16, color: context.accent),
+                          child: Icon(
+                            Icons.edit_rounded,
+                            size: 20,
+                            color: context.accent,
                           ),
                         ),
                       ],
@@ -73,21 +78,24 @@ class ProfileScreen extends StatelessWidget {
                   const SizedBox(height: AppSpacing.md),
                   Text(
                     name,
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.w800,
-                      color: Colors.white,
+                      color: profileHeaderText,
                     ),
                   ),
                   Text(
                     '@$user',
-                    style: AppTextStyles.subtitle
-                        .copyWith(color: Colors.white70),
+                    style: AppTextStyles.subtitleOf(context).copyWith(
+                      color: profileHeaderText.withValues(alpha: 0.78),
+                    ),
                   ),
                 ],
               ),
             ),
             const SizedBox(height: AppSpacing.md),
+
+            // ---------- Stats (2 equal tiles) ----------
             Row(
               children: [
                 Expanded(
@@ -105,73 +113,24 @@ class ProfileScreen extends StatelessWidget {
                     value: _money.format(p.total),
                   ),
                 ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: _ProfileStat(
-                    icon: Icons.local_fire_department_rounded,
-                    label: '$days active days',
-                    value: '$streak day streak',
-                  ),
-                ),
               ],
             ),
             const SizedBox(height: AppSpacing.lg),
-            Row(
-              children: [
-                const Expanded(
-                  child: Text('Badges', style: AppTextStyles.title),
-                ),
-                Text('$unlocked of ${badges.length} unlocked',
-                    style: AppTextStyles.caption),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Wrap(
-              spacing: AppSpacing.sm,
-              runSpacing: AppSpacing.sm,
-              children: [
-                for (final b in badges)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: b.$3
-                          ? context.accent.withValues(alpha: 0.12)
-                          : AppColors.mutedOf(context),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          b.$3 ? b.$2 : Icons.lock_outline_rounded,
-                          size: 16,
-                          color: b.$3
-                              ? context.accent
-                              : AppColors.textSecondary,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          b.$1,
-                          style: AppTextStyles.caption.copyWith(
-                            fontWeight: FontWeight.w600,
-                            color: b.$3
-                                ? context.accent
-                                : AppColors.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
+
+            _StreakAchievementsCard(
+              streak: streak,
+              badges: badges,
+              unlocked: unlocked,
             ),
             const SizedBox(height: AppSpacing.lg),
-            const Text('Settings', style: AppTextStyles.title),
+
+            // ---------- Settings ----------
+            const _SectionTitle(title: 'Settings'),
             const SizedBox(height: AppSpacing.sm),
             Container(
               decoration: BoxDecoration(
                 color: AppColors.surfaceOf(context),
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
                 border: Border.all(color: AppColors.borderOf(context)),
               ),
               child: Column(
@@ -182,25 +141,32 @@ class ProfileScreen extends StatelessWidget {
                     subtitle: 'Theme mode and accent color',
                     onTap: () => showThemeSheet(context),
                   ),
-                  const Divider(height: 1),
+                  const Divider(height: 1, indent: 72),
+                  _SettingTile(
+                    icon: Icons.picture_as_pdf_rounded,
+                    title: 'Monthly report (PDF)',
+                    subtitle: 'Choose a month and download',
+                    onTap: () => _pickReportMonth(context),
+                  ),
+                  const Divider(height: 1, indent: 72),
                   _SettingTile(
                     icon: Icons.lock_reset_rounded,
                     title: 'Change password',
                     onTap: () => _changePassword(context),
                   ),
-                  const Divider(height: 1),
+                  const Divider(height: 1, indent: 72),
                   _SettingTile(
                     icon: Icons.delete_sweep_rounded,
                     title: 'Clear all expenses',
                     subtitle: 'Removes every entry of this account',
-                    color: AppColors.expense,
+                    destructive: true,
                     onTap: () => _clearAll(context),
                   ),
-                  const Divider(height: 1),
+                  const Divider(height: 1, indent: 72),
                   _SettingTile(
                     icon: Icons.logout_rounded,
                     title: 'Logout',
-                    color: AppColors.expense,
+                    destructive: true,
                     onTap: () {
                       final auth = context.read<AuthProvider>();
                       Navigator.of(context).popUntil((r) => r.isFirst);
@@ -215,6 +181,18 @@ class ProfileScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<void> _pickReportMonth(BuildContext context) async {
+  final picked = await showDatePicker(
+    context: context,
+    initialDate: DateTime.now(),
+    firstDate: DateTime(2020),
+    lastDate: DateTime(2100),
+    helpText: 'PICK ANY DAY OF THE MONTH',
+  );
+  if (picked == null || !context.mounted) return;
+  await downloadMonthlyReport(context, DateTime(picked.year, picked.month));
 }
 
 Future<void> _clearAll(BuildContext context) async {
@@ -232,15 +210,19 @@ Future<void> _clearAll(BuildContext context) async {
         ),
         TextButton(
           onPressed: () => Navigator.pop(ctx, true),
-          child: const Text('Clear all',
-              style: TextStyle(color: AppColors.expense)),
+          child: Text(
+            'Clear all',
+            style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+          ),
         ),
       ],
     ),
   );
   if (ok == true) {
     await provider.clearAll();
-    messenger.showSnackBar(const SnackBar(content: Text('All expenses cleared')));
+    messenger.showSnackBar(
+      const SnackBar(content: Text('All expenses cleared')),
+    );
   }
 }
 
@@ -264,28 +246,33 @@ Future<void> _changePassword(BuildContext context) async {
               if (error != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: Text(error!,
-                      style: const TextStyle(color: AppColors.expense)),
+                  child: Text(
+                    error!,
+                    style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                  ),
                 ),
               TextField(
                 controller: oldC,
                 obscureText: true,
-                decoration:
-                const InputDecoration(labelText: 'Current password'),
+                decoration: const InputDecoration(
+                  labelText: 'Current password',
+                ),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: newC,
                 obscureText: true,
                 decoration: const InputDecoration(
-                    labelText: 'New password (min 6)'),
+                  labelText: 'New password (min 6)',
+                ),
               ),
               const SizedBox(height: 12),
               TextField(
                 controller: confC,
                 obscureText: true,
-                decoration:
-                const InputDecoration(labelText: 'Confirm new password'),
+                decoration: const InputDecoration(
+                  labelText: 'Confirm new password',
+                ),
               ),
             ],
           ),
@@ -325,6 +312,23 @@ Future<void> _changePassword(BuildContext context) async {
   }
 }
 
+class _SectionTitle extends StatelessWidget {
+  final String title;
+  final String? trailing;
+  const _SectionTitle({required this.title, this.trailing});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(child: Text(title, style: AppTextStyles.title)),
+        if (trailing != null)
+          Text(trailing!, style: AppTextStyles.captionOf(context)),
+      ],
+    );
+  }
+}
+
 class _ProfileStat extends StatelessWidget {
   final IconData icon;
   final String label;
@@ -338,24 +342,179 @@ class _ProfileStat extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
+      padding: const EdgeInsets.symmetric(
+        vertical: AppSpacing.md,
+        horizontal: AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceOf(context),
+        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
+        border: Border.all(color: AppColors.borderOf(context)),
+      ),
+      child: Column(
+        children: [
+          Icon(icon, size: 22, color: context.accent),
+          const SizedBox(height: 8),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              style: AppTextStyles.title.copyWith(fontSize: 16),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(label, style: AppTextStyles.captionOf(context)),
+        ],
+      ),
+    );
+  }
+}
+
+class _StreakAchievementsCard extends StatelessWidget {
+  final int streak;
+  final List<(String, IconData, bool)> badges;
+  final int unlocked;
+
+  const _StreakAchievementsCard({
+    required this.streak,
+    required this.badges,
+    required this.unlocked,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: AppColors.surfaceOf(context),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
         border: Border.all(color: AppColors.borderOf(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 20, color: context.accent),
-          const SizedBox(height: 6),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(value,
-                style: AppTextStyles.title.copyWith(fontSize: 14)),
+          _SectionTitle(
+            title: 'Streak & achievements',
+            trailing: '$unlocked of ${badges.length} unlocked',
           ),
-          Text(label, style: AppTextStyles.caption),
+          const SizedBox(height: AppSpacing.md),
+          Row(
+            children: [
+              Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.secondary
+                      .withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  Icons.local_fire_department_rounded,
+                  size: 24,
+                  color: Theme.of(context).colorScheme.secondary,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      streak == 0
+                          ? 'No streak yet'
+                          : '$streak day${streak == 1 ? '' : 's'} streak',
+                      style: AppTextStyles.title,
+                    ),
+                    Text(
+                      streak == 0
+                          ? 'Add an expense today to start one.'
+                          : 'Keep tracking every day!',
+                      style: AppTextStyles.captionOf(context),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.md),
+          GridView.count(
+            crossAxisCount: 2,
+            crossAxisSpacing: AppSpacing.sm,
+            mainAxisSpacing: AppSpacing.sm,
+            mainAxisExtent: 60,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            children: [
+              for (final badge in badges)
+                _BadgeTile(label: badge.$1, icon: badge.$2, unlocked: badge.$3),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BadgeTile extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool unlocked;
+  const _BadgeTile({
+    required this.label,
+    required this.icon,
+    required this.unlocked,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = context.accent;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+      decoration: BoxDecoration(
+        color: unlocked
+            ? accent.withValues(alpha: 0.1)
+            : AppColors.surfaceOf(context),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: unlocked
+              ? accent.withValues(alpha: 0.5)
+              : AppColors.borderOf(context),
+        ),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 24,
+            height: 24,
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: unlocked ? 0.18 : 0.08),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              unlocked ? icon : Icons.lock_outline_rounded,
+              size: 20,
+              color: unlocked ? accent : AppColors.textSecondaryOf(context),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          SizedBox(
+            width: double.infinity,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                textAlign: TextAlign.center,
+                style: AppTextStyles.body.copyWith(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: unlocked ? null : AppColors.textSecondaryOf(context),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -366,37 +525,48 @@ class _SettingTile extends StatelessWidget {
   final IconData icon;
   final String title;
   final String? subtitle;
-  final Color? color;
+  final bool destructive;
   final VoidCallback onTap;
   const _SettingTile({
     required this.icon,
     required this.title,
     required this.onTap,
     this.subtitle,
-    this.color,
+    this.destructive = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final c = color ?? context.accent;
-    return ListTile(
-      leading: Container(
-        width: 40,
-        height: 40,
-        decoration: BoxDecoration(
-          color: c.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(12),
+    final accent = context.accent;
+    return Material(
+      color: Colors.transparent,
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: 2,
         ),
-        child: Icon(icon, color: c, size: 22),
-      ),
-      title: Text(title,
+        leading: Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(
+            color: accent.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(icon, color: accent, size: 22),
+        ),
+        title: Text(
+          title,
           style: TextStyle(
-              fontWeight: FontWeight.w600, color: color)),
-      subtitle: subtitle == null
-          ? null
-          : Text(subtitle!, style: AppTextStyles.caption),
-      trailing: const Icon(Icons.chevron_right_rounded),
-      onTap: onTap,
+            fontWeight: FontWeight.w600,
+            color: destructive ? Theme.of(context).colorScheme.error : null,
+          ),
+        ),
+        subtitle: subtitle == null
+            ? null
+            : Text(subtitle!, style: AppTextStyles.captionOf(context)),
+        trailing: const Icon(Icons.chevron_right_rounded),
+        onTap: onTap,
+      ),
     );
   }
 }

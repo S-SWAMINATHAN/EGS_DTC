@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'app_colors.dart';
+
 class AppTextStyles {
   AppTextStyles._();
 
@@ -16,19 +18,17 @@ class AppTextStyles {
   static const TextStyle subtitle = TextStyle(
     fontSize: 14,
     fontWeight: FontWeight.w500,
-    color: Color(0xFF6B7280),
+    color: Color(0xFF64748B),
   );
 
-  static const TextStyle body = TextStyle(
-    fontSize: 14,
-  );
+  static const TextStyle body = TextStyle(fontSize: 14);
 
   static const TextStyle caption = TextStyle(
     fontSize: 12,
-    color: Color(0xFF6B7280),
+    color: Color(0xFF64748B),
   );
 
-  // Used on gradient headers, so it is white.
+  // Used on solid primary-color headers, so it is white.
   static const TextStyle amount = TextStyle(
     fontSize: 26,
     fontWeight: FontWeight.w800,
@@ -41,4 +41,10 @@ class AppTextStyles {
     bodyMedium: body,
     bodySmall: caption,
   );
+
+  static TextStyle subtitleOf(BuildContext context) =>
+      subtitle.copyWith(color: AppColors.textSecondaryOf(context));
+
+  static TextStyle captionOf(BuildContext context) =>
+      caption.copyWith(color: AppColors.textSecondaryOf(context));
 }

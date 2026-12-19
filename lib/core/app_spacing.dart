@@ -7,4 +7,5 @@ class AppSpacing {
   static const double lg = 24;
   static const double xl = 32;
   static const double radius = 14;
+  static const double cardRadius = 20;
 }

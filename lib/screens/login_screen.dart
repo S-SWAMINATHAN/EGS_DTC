@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../core/app_colors.dart';
 import '../core/app_spacing.dart';
 import '../core/app_text_styles.dart';
+import '../core/responsive.dart';
 import '../providers/auth_provider.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -61,46 +62,53 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: Container(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [AppColors.primary, AppColors.primaryDark],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-        ),
+        color: Theme.of(context).scaffoldBackgroundColor,
         child: SafeArea(
           child: Center(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.all(AppSpacing.lg),
+              padding: EdgeInsets.all(Responsive.pagePadding(context)),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 420),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const CircleAvatar(
-                      radius: 36,
-                      backgroundColor: Colors.white,
-                      child: Icon(
-                        Icons.account_balance_wallet_rounded,
-                        size: 36,
-                        color: AppColors.primary,
+                    Container(
+                      width: 72,
+                      height: 72,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.12),
+                            blurRadius: 24,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: ClipOval(
+                        child: Image.asset(
+                          'assets/logo.png',
+                          fit: BoxFit.cover,
+                        ),
                       ),
                     ),
                     const SizedBox(height: AppSpacing.md),
-                    const Text(
+                    Text(
                       'SpendWise',
                       style: TextStyle(
                         fontSize: 30,
                         fontWeight: FontWeight.w800,
-                        color: Colors.white,
+                        color: AppColors.isDark(context)
+                            ? Theme.of(context).colorScheme.onSurface
+                            : Theme.of(context).colorScheme.primary,
                       ),
                     ),
                     const SizedBox(height: AppSpacing.xs),
                     Text(
                       'Track your work & home expenses',
-                      style: AppTextStyles.subtitle.copyWith(
-                        color: Colors.white70,
-                      ),
+                      style: AppTextStyles.subtitleOf(context),
                     ),
                     const SizedBox(height: AppSpacing.lg),
                     Card(
@@ -120,13 +128,11 @@ class _LoginScreenState extends State<LoginScreen> {
                                 Container(
                                   padding: const EdgeInsets.all(AppSpacing.md),
                                   decoration: BoxDecoration(
-                                    color: AppColors.expense.withValues(
-                                      alpha: 0.08,
-                                    ),
+                                    color: Theme.of(context).colorScheme.error
+                                        .withValues(alpha: 0.08),
                                     border: Border.all(
-                                      color: AppColors.expense.withValues(
-                                        alpha: 0.5,
-                                      ),
+                                      color: Theme.of(context).colorScheme.error
+                                          .withValues(alpha: 0.5),
                                     ),
                                     borderRadius: BorderRadius.circular(
                                       AppSpacing.radius,
@@ -134,16 +140,20 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ),
                                   child: Row(
                                     children: [
-                                      const Icon(
+                                      Icon(
                                         Icons.error_outline_rounded,
-                                        color: AppColors.expense,
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .error,
                                       ),
                                       const SizedBox(width: AppSpacing.sm),
                                       Expanded(
                                         child: Text(
                                           _error!,
                                           style: AppTextStyles.body.copyWith(
-                                            color: AppColors.expense,
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .error,
                                           ),
                                         ),
                                       ),
@@ -162,8 +172,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                 validator: (v) {
                                   final s = v?.trim() ?? '';
                                   if (s.isEmpty) return 'Username is required';
-                                  if (s.length < 3)
+                                  if (s.length < 3) {
                                     return 'Minimum 3 characters';
+                                  }
                                   if (!RegExp(r'^[a-zA-Z0-9_]+$').hasMatch(s)) {
                                     return 'Only letters, numbers and _';
                                   }
@@ -197,8 +208,9 @@ class _LoginScreenState extends State<LoginScreen> {
                                   if (v == null || v.isEmpty) {
                                     return 'Password is required';
                                   }
-                                  if (v.length < 6)
+                                  if (v.length < 6) {
                                     return 'Minimum 6 characters';
+                                  }
                                   return null;
                                 },
                               ),
@@ -224,12 +236,14 @@ class _LoginScreenState extends State<LoginScreen> {
                               FilledButton(
                                 onPressed: _busy ? null : _submit,
                                 child: _busy
-                                    ? const SizedBox(
+                                    ? SizedBox(
                                         height: 22,
                                         width: 22,
                                         child: CircularProgressIndicator(
                                           strokeWidth: 2,
-                                          color: Colors.white,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .onPrimary,
                                         ),
                                       )
                                     : Text(_isRegister ? 'Register' : 'Login'),

@@ -52,8 +52,11 @@ class _CategorySummaryScreenState extends State<CategorySummaryScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.error_outline_rounded,
-                size: 56, color: AppColors.expense),
+            Icon(
+              Icons.error_outline_rounded,
+              size: 56,
+              color: Theme.of(context).colorScheme.error,
+            ),
             const SizedBox(height: AppSpacing.md),
             Text(p.error!, style: AppTextStyles.title),
             const SizedBox(height: AppSpacing.md),
@@ -183,15 +186,9 @@ class _Hero extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
-        gradient: AppColors.heroOf(context),
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: context.accent.withValues(alpha: 0.3),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
+        color: AppColors.surfaceOf(context),
+        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
+        border: Border.all(color: AppColors.borderOf(context)),
       ),
       child: Column(
         children: [
@@ -205,11 +202,13 @@ class _Hero extends StatelessWidget {
                   PieChartData(
                     sectionsSpace: 3,
                     centerSpaceRadius: 70,
+                    centerSpaceColor: AppColors.surfaceOf(context),
                     pieTouchData: PieTouchData(
                       touchCallback: (event, resp) {
-                        final i = (!event.isInterestedForInteractions ||
-                            resp == null ||
-                            resp.touchedSection == null)
+                        final i =
+                            (!event.isInterestedForInteractions ||
+                                resp == null ||
+                                resp.touchedSection == null)
                             ? -1
                             : resp.touchedSection!.touchedSectionIndex;
                         onTouch(i);
@@ -219,7 +218,9 @@ class _Hero extends StatelessWidget {
                       for (var i = 0; i < keys.length; i++)
                         PieChartSectionData(
                           value: totals[keys[i]]!,
-                          color: AppColors.forCategory(keys[i]),
+                          color: AppColors.chartColors(
+                            Theme.of(context).colorScheme,
+                          )[i % 6],
                           radius: i == touched ? 34 : 26,
                           showTitle: false,
                         ),
@@ -233,15 +234,15 @@ class _Hero extends StatelessWidget {
                     children: [
                       Text(
                         hasTouch ? keys[touched] : 'Total',
-                        style: AppTextStyles.caption
-                            .copyWith(color: Colors.white70),
+                        style: AppTextStyles.captionOf(context),
                       ),
                       FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Text(
                           _money.format(
-                              hasTouch ? totals[keys[touched]]! : grand),
-                          style: AppTextStyles.amount.copyWith(fontSize: 20),
+                            hasTouch ? totals[keys[touched]]! : grand,
+                          ),
+                          style: AppTextStyles.title.copyWith(fontSize: 20),
                         ),
                       ),
                     ],
@@ -253,21 +254,25 @@ class _Hero extends StatelessWidget {
           const SizedBox(height: AppSpacing.md),
           Container(
             padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.sm,
+            ),
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.16),
+              color: context.accent.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(16),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(AppCategories.icon(top), color: Colors.white, size: 18),
+                Icon(AppCategories.icon(top), color: context.accent, size: 20),
                 const SizedBox(width: 8),
                 Flexible(
                   child: Text(
                     'Most spent on $top (${topPct.toStringAsFixed(0)}%)',
-                    style: AppTextStyles.subtitle
-                        .copyWith(color: Colors.white),
+                    style: AppTextStyles.subtitleOf(context).copyWith(
+                      color: context.accent,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
               ],
@@ -291,7 +296,7 @@ class _Stat extends StatelessWidget {
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: AppColors.surfaceOf(context),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
         border: Border.all(color: AppColors.borderOf(context)),
       ),
       child: Column(
@@ -302,10 +307,12 @@ class _Stat extends StatelessWidget {
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Text(value,
-                style: AppTextStyles.title.copyWith(fontSize: 14)),
+            child: Text(
+              value,
+              style: AppTextStyles.title.copyWith(fontSize: 14),
+            ),
           ),
-          Text(label, style: AppTextStyles.caption),
+          Text(label, style: AppTextStyles.captionOf(context)),
         ],
       ),
     );
@@ -328,13 +335,13 @@ class _RankCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = AppColors.forCategory(name);
+    final color = context.accent;
     return Container(
-      margin: const EdgeInsets.symmetric(vertical: 5),
+      margin: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: AppColors.surfaceOf(context),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
         border: Border.all(color: AppColors.borderOf(context)),
       ),
       child: Column(
@@ -355,12 +362,16 @@ class _RankCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('#$rank  $name',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTextStyles.title.copyWith(fontSize: 15)),
-                    Text('$count ${count == 1 ? 'entry' : 'entries'}',
-                        style: AppTextStyles.caption),
+                    Text(
+                      '#$rank  $name',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.title.copyWith(fontSize: 15),
+                    ),
+                    Text(
+                      '$count ${count == 1 ? 'entry' : 'entries'}',
+                      style: AppTextStyles.captionOf(context),
+                    ),
                   ],
                 ),
               ),
@@ -368,8 +379,13 @@ class _RankCard extends StatelessWidget {
               Flexible(
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
-                  child: Text(_money.format(amount),
-                      style: AppTextStyles.title.copyWith(fontSize: 15)),
+                  child: Text(
+                    _money.format(amount),
+                    style: AppTextStyles.title.copyWith(
+                      fontSize: 15,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -388,14 +404,18 @@ class _RankCard extends StatelessWidget {
                       value: v,
                       minHeight: 8,
                       color: color,
-                      backgroundColor: color.withValues(alpha: 0.12),
+                      backgroundColor: Theme.of(context)
+                          .colorScheme
+                          .surfaceContainerHighest,
                     ),
                   ),
                 ),
                 const SizedBox(width: AppSpacing.sm),
-                Text('${(ratio * 100).toStringAsFixed(0)}%',
-                    style: AppTextStyles.caption
-                        .copyWith(fontWeight: FontWeight.w600)),
+                Text(
+                  '${(ratio * 100).toStringAsFixed(0)}%',
+                  style: AppTextStyles.captionOf(context)
+                      .copyWith(fontWeight: FontWeight.w600),
+                ),
               ],
             ),
           ),
@@ -421,23 +441,25 @@ class _EmptyState extends StatelessWidget {
               color: context.accent.withValues(alpha: 0.1),
               shape: BoxShape.circle,
             ),
-            child: Icon(Icons.pie_chart_outline_rounded,
-                size: 44, color: context.accent),
+            child: Icon(
+              Icons.pie_chart_outline_rounded,
+              size: 44,
+              color: context.accent,
+            ),
           ),
           const SizedBox(height: AppSpacing.md),
           const Text('No data yet', style: AppTextStyles.title),
           const SizedBox(height: AppSpacing.xs),
-          const Text(
+          Text(
             'Add an expense to see your category insights.',
             textAlign: TextAlign.center,
-            style: AppTextStyles.subtitle,
+            style: AppTextStyles.subtitleOf(context),
           ),
         ],
       ),
     );
   }
 }
-
 
 class _Personality extends StatelessWidget {
   final String category;
@@ -446,40 +468,50 @@ class _Personality extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const map = <String, (String, String, String)>{
-      'Food': ('🍕', 'Foodie', 'Good food makes you happy.'),
-      'Travel': ('✈️', 'Traveler', 'Your wallet loves the road.'),
-      'Shopping': ('🛍️', 'Shopaholic', 'Retail therapy is your thing.'),
-      'Bills': ('🧾', 'Responsible Adult', 'You always pay on time.'),
-      'Education': ('🎓', 'Scholar', 'You invest in knowledge.'),
-      'Other': ('🕵️', 'Mystery Spender', 'Hard to put you in a box.'),
+    const map = <String, (String, String)>{
+      'Food': ('Foodie', 'Good food makes you happy.'),
+      'Travel': ('Traveler', 'Your wallet loves the road.'),
+      'Shopping': ('Shopaholic', 'Retail therapy is your thing.'),
+      'Bills': ('Responsible Adult', 'You always pay on time.'),
+      'Education': ('Scholar', 'You invest in knowledge.'),
+      'Work': ('Professional', 'You invest in your career.'),
+      'Meetings': ('Networker', 'Client meetings are your thing.'),
+      'Commute': ('Road Warrior', 'Always on the move for work.'),
+      'Supplies': ('Organizer', 'You keep the office stocked.'),
+      'Equipment': ('Tech Pro', 'You invest in good tools.'),
+      'Training': ('Skill Builder', 'You invest in new skills.'),
+      'Other': ('Mystery Spender', 'Hard to put you in a box.'),
     };
     final it = map[category] ?? map['Other']!;
-    final color = AppColors.forCategory(category);
+    final color = context.accent;
 
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(AppSpacing.cardRadius),
         border: Border.all(color: color.withValues(alpha: 0.4)),
       ),
       child: Row(
         children: [
-          Text(it.$1, style: const TextStyle(fontSize: 44)),
+          Icon(AppCategories.icon(category), size: 32, color: color),
           const SizedBox(width: AppSpacing.md),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Your spending personality',
-                    style: AppTextStyles.caption),
-                Text(it.$2,
-                    style: AppTextStyles.headline.copyWith(color: color)),
+                Text(
+                  'Your spending personality',
+                  style: AppTextStyles.captionOf(context),
+                ),
+                Text(
+                  it.$1,
+                  style: AppTextStyles.headline.copyWith(color: color),
+                ),
                 const SizedBox(height: 2),
                 Text(
-                  '${it.$3} $category is ${pct.toStringAsFixed(0)}% of your spending.',
+                  '${it.$2} $category is ${pct.toStringAsFixed(0)}% of your spending.',
                   style: AppTextStyles.body,
                 ),
               ],

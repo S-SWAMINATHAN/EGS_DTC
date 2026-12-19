@@ -8,6 +8,7 @@ class EntryProvider extends ChangeNotifier {
   List<Entry> _entries = [];
   String _owner = '';
   bool _loading = false;
+  bool _disposed = false;
   String? _error;
   double _budget = 0;
 
@@ -63,7 +64,7 @@ class EntryProvider extends ChangeNotifier {
   Future<void> _loadBudget() async {
     final owner = _owner;
     final prefs = await SharedPreferences.getInstance();
-    if (owner != _owner) return;
+    if (_disposed || owner != _owner) return;
     _budget = prefs.getDouble('budget_$owner') ?? 0;
     notifyListeners();
   }
@@ -78,6 +79,7 @@ class EntryProvider extends ChangeNotifier {
 
   /// [silent] = true refreshes the list without showing the loading spinner.
   Future<void> load({bool silent = false}) async {
+    if (_disposed) return;
     final owner = _owner;
     if (!silent) {
       _loading = true; // no notify here: may run during a build
@@ -85,16 +87,22 @@ class EntryProvider extends ChangeNotifier {
     }
     try {
       final rows = await DatabaseHelper.instance.getAll(owner);
-      if (owner != _owner) return; // user changed while loading
+      if (_disposed || owner != _owner) return;
       _entries = rows;
       _error = null;
     } catch (e) {
-      if (owner != _owner) return;
+      if (_disposed || owner != _owner) return;
       _error = 'Could not load your expenses.';
       if (kDebugMode) debugPrint('load error: $e');
     }
     _loading = false;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 
   Future<void> add(Entry e) async {
@@ -121,5 +129,28 @@ class EntryProvider extends ChangeNotifier {
     _entries.removeWhere((e) => e.id == id); // update UI instantly
     notifyListeners();
     await DatabaseHelper.instance.delete(id);
+  }
+
+  @visibleForTesting
+  void setEntriesForTesting(List<Entry> entries) {
+    _entries = List<Entry>.of(entries);
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  void replaceEntryForTesting(Entry oldEntry, Entry newEntry) {
+    final index = _entries.indexWhere((e) => e.id == oldEntry.id);
+    if (index >= 0) {
+      _entries[index] = newEntry;
+    } else {
+      _entries.add(newEntry);
+    }
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  void removeForTesting(int id) {
+    _entries.removeWhere((e) => e.id == id);
+    notifyListeners();
   }
 }

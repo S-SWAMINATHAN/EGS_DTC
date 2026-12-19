@@ -1,18 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/app_colors.dart';
+
 class ThemeProvider extends ChangeNotifier {
   static const _modeKey = 'theme_mode';
   static const _accentKey = 'accent_index';
   static const _oldDarkKey = 'dark_mode';
 
   static const accents = <(String, Color)>[
-    ('Violet', Color(0xFF6C5CE7)),
-    ('Ocean', Color(0xFF0EA5E9)),
-    ('Emerald', Color(0xFF10B981)),
-    ('Sunset', Color(0xFFF97316)),
-    ('Rose', Color(0xFFEC4899)),
-    ('Indigo', Color(0xFF4F46E5)),
+    ('Emerald Green', AppColors.secondary),
   ];
 
   ThemeMode _mode = ThemeMode.light;

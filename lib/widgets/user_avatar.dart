@@ -7,8 +7,8 @@ import '../core/app_spacing.dart';
 import '../core/app_text_styles.dart';
 import '../providers/avatar_provider.dart';
 
-/// Shows the user's photo, emoji avatar, or the first letter of the name.
-/// Set [light] = true when drawing on top of a gradient.
+/// Shows the user's photo, icon avatar, or the first letter of the name.
+/// Set [light] = true when drawing on a solid primary-color surface.
 class UserAvatar extends StatelessWidget {
   final double radius;
   final String name;
@@ -23,7 +23,9 @@ class UserAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final a = context.watch<AvatarProvider>();
-    final accent = context.accent;
+    final accent = light && !AppColors.isDark(context)
+        ? Theme.of(context).colorScheme.primary
+        : context.accent;
 
     if (a.photo != null) {
       return CircleAvatar(
@@ -32,11 +34,15 @@ class UserAvatar extends StatelessWidget {
         backgroundImage: MemoryImage(a.photo!),
       );
     }
-    if (a.emoji != null) {
+    if (a.avatar != null) {
       return CircleAvatar(
         radius: radius,
         backgroundColor: light ? Colors.white : accent.withValues(alpha: 0.15),
-        child: Text(a.emoji!, style: TextStyle(fontSize: radius)),
+        child: Icon(
+          AvatarProvider.iconForAvatar(a.avatar),
+          size: radius * 1.1,
+          color: accent,
+        ),
       );
     }
     return CircleAvatar(
@@ -63,7 +69,11 @@ Future<void> showAvatarSheet(BuildContext context) {
       builder: (ctx, a, child) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
-              AppSpacing.lg, 0, AppSpacing.lg, AppSpacing.lg),
+            AppSpacing.lg,
+            0,
+            AppSpacing.lg,
+            AppSpacing.lg,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -74,9 +84,9 @@ Future<void> showAvatarSheet(BuildContext context) {
                 spacing: AppSpacing.md,
                 runSpacing: AppSpacing.md,
                 children: [
-                  for (final e in AvatarProvider.emojis)
+                  for (final avatar in AvatarProvider.avatars)
                     GestureDetector(
-                      onTap: () => a.setEmoji(e),
+                      onTap: () => a.setAvatar(avatar.$1),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 200),
                         width: 56,
@@ -86,13 +96,13 @@ Future<void> showAvatarSheet(BuildContext context) {
                           color: ctx.accent.withValues(alpha: 0.12),
                           shape: BoxShape.circle,
                           border: Border.all(
-                            color: a.emoji == e
+                            color: a.avatar == avatar.$1
                                 ? ctx.accent
                                 : Colors.transparent,
                             width: 3,
                           ),
                         ),
-                        child: Text(e, style: const TextStyle(fontSize: 28)),
+                        child: Icon(avatar.$2, size: 24, color: ctx.accent),
                       ),
                     ),
                 ],
@@ -106,14 +116,18 @@ Future<void> showAvatarSheet(BuildContext context) {
                   onPressed: () => _pickPhoto(ctx, a),
                 ),
               ),
-              if (a.photo != null || a.emoji != null)
+              if (a.photo != null || a.avatar != null)
                 SizedBox(
                   width: double.infinity,
                   child: TextButton.icon(
-                    icon: const Icon(Icons.restart_alt_rounded,
-                        color: AppColors.expense),
-                    label: const Text('Remove picture',
-                        style: TextStyle(color: AppColors.expense)),
+                    icon: Icon(
+                      Icons.restart_alt_rounded,
+                      color: Theme.of(ctx).colorScheme.error,
+                    ),
+                    label: Text(
+                      'Remove picture',
+                      style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                    ),
                     onPressed: () => a.reset(),
                   ),
                 ),
